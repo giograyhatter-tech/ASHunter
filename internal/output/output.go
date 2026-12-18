@@ -191,8 +191,8 @@ type prefixMeta struct {
 	TotalIPs uint64              `json:"total_ips"`
 	Alive    int                 `json:"alive"`
 	Filtered int                 `json:"filtered"`
-	Hosts    map[string]hostMeta `json:"hosts"`
-	FWHosts  map[string]string   `json:"filtered_hosts,omitempty"`
+	Hosts    byIP[hostMeta]      `json:"hosts"`
+	FWHosts  byIP[string]        `json:"filtered_hosts,omitempty"`
 }
 
 func ts(t time.Time) string {
@@ -218,7 +218,7 @@ func buildMeta(asn int, n *cidr.Node, alive, filtered []HostInfo, scan ScanInfo)
 		TotalIPs: n.P.Size(),
 		Alive:    len(alive),
 		Filtered: len(filtered),
-		Hosts:    map[string]hostMeta{},
+		Hosts:    byIP[hostMeta]{},
 		Scan: scanMeta{
 			RunID: scan.RunID, Status: scan.Status, Egress: scan.Egress, Reduced: scan.Reduced,
 			Started: ts(scan.Started), Updated: ts(scan.Updated),
@@ -234,7 +234,7 @@ func buildMeta(asn int, n *cidr.Node, alive, filtered []HostInfo, scan ScanInfo)
 		m.Hosts[cidr.IPStr(h.IP)] = HostMeta(h)
 	}
 	if len(filtered) > 0 {
-		m.FWHosts = map[string]string{}
+		m.FWHosts = byIP[string]{}
 		for _, h := range filtered {
 			m.FWHosts[cidr.IPStr(h.IP)] = h.V.Reason
 		}
@@ -310,4 +310,37 @@ func WriteTargets(path string, space *cidr.Space) (uint64, error) {
 		return 0, err
 	}
 	return space.N, os.Rename(tmp, path)
+}
+
+// byIP is a map keyed by IP that is written to JSON in numeric IP order
+// (203.0.113.2 before 203.0.113.10), not in text order.
+type byIP[V any] map[string]V
+
+func (m byIP[V]) MarshalJSON() ([]byte, error) {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(a, b int) bool {
+		x, _ := cidr.ParseIP(keys[a])
+		y, _ := cidr.ParseIP(keys[b])
+		return x < y
+	})
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		kj, _ := json.Marshal(k)
+		vj, err := json.Marshal(m[k])
+		if err != nil {
+			return nil, err
+		}
+		b.Write(kj)
+		b.WriteByte(':')
+		b.Write(vj)
+	}
+	b.WriteByte('}')
+	return b.Bytes(), nil
 }

@@ -861,13 +861,14 @@ func (s *session) cmdScan(args []string) {
 		if force {
 			// Accept a different egress than the one the scan started with.
 			var p Params
-			if json.Unmarshal([]byte(r.Params), &p) == nil && p.EgressKey != "" {
-				p.EgressKey = ""
+			if json.Unmarshal([]byte(r.Params), &p) == nil {
+				// Continue through the egress configured now, whatever it is.
+				p.EgressKey, p.Egress = "", s.d.opt(r.ASN, "egress")
 				if err := s.d.st.SetRunParams(id, p); err != nil {
 					s.ef("%v", err)
 					return
 				}
-				s.pf("Scan #%d will continue through the egress detected now", id)
+				s.pf("Scan #%d will continue through the egress configured now (egress %s)", id, p.Egress)
 			}
 		}
 		s.d.st.SetRunStatus(id, "queued", "")

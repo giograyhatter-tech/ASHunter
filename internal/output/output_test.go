@@ -1,6 +1,7 @@
 package output
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,5 +51,17 @@ func TestTreeHasNoDuplicates(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "AS64500", "203.0.113.0_24", "203.0.113.128_25")); !os.IsNotExist(err) {
 		t.Fatal("stale prefix folder must be pruned")
+	}
+}
+
+func TestHostsInIPOrder(t *testing.T) {
+	m := byIP[string]{"203.0.113.10": "b", "203.0.113.2": "a", "203.0.113.100": "c"}
+	js, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"203.0.113.2":"a","203.0.113.10":"b","203.0.113.100":"c"}`
+	if string(js) != want {
+		t.Fatalf("got %s, want %s", js, want)
 	}
 }
