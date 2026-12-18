@@ -5,6 +5,7 @@ package cidr
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/netip"
 	"regexp"
@@ -285,9 +286,9 @@ func (p Perm) At(i uint64) uint64 {
 func ParseASN(s string) (int, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	s = strings.TrimPrefix(s, "AS")
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 || n > 4294967295 {
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || n == 0 || n > uint64(math.MaxInt) {
 		return 0, fmt.Errorf("invalid ASN: %q", s)
 	}
-	return n, nil
+	return int(n), nil
 }
