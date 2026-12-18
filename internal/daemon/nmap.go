@@ -577,6 +577,23 @@ func (r *nmapRunner) start(d *Daemon, dir string, st *nmapState, eg probe.Egress
 				}
 			}
 		}
+		// nmap may have finished *because* the egress died: through a dead proxy
+		// proxychains turns every pending connection into "refused", nmap marks
+		// the ports closed and exits fast, between two watchdog checks. So the
+		// egress is checked once more before trusting anything nmap wrote.
+		if cutoff == 0 && d.ctx.Err() == nil {
+			ctx, cancel := context.WithTimeout(d.ctx, 30*time.Second)
+			err := probe.Verify(ctx, eg)
+			cancel()
+			if err != nil {
+				cutoff = lastGood.Unix()
+				j.mu.Lock()
+				j.why = "egress lost: " + err.Error()
+				j.mu.Unlock()
+				fmt.Fprintf(logf, "\n### ASHunter: egress lost when nmap ended (%v); hosts finished after %s are discarded\n",
+					err, lastGood.Format("15:04:05"))
+			}
+		}
 		r.mu.Lock()
 		delete(r.jobs, dir)
 		r.mu.Unlock()

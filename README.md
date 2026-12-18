@@ -196,8 +196,11 @@ When the egress is Tor or a SOCKS5 proxy, the suggested command goes through
 `proxychains4` with a config written for that run (the system one is not
 touched) and uses `-sT --top-ports 100 --max-hostgroup 1`: proxychains makes
 nmap connect one port at a time, so one host per group costs no speed and every
-host is saved as soon as it is done. Through Tor expect about a minute per host
-for 10 ports with `-sV`. If the edited command drops proxychains, ASHunter asks
+host is saved as soon as it is done. Keep in mind that through proxychains a
+port nmap reports as `closed` may only mean the proxy could not reach it: open
+ports are reliable, closed ones are not. If the proxy dies, nmap marks every
+remaining port closed and ends early; ASHunter checks the egress when nmap ends
+and, if it is gone, discards the hosts finished after the last good check. If the edited command drops proxychains, ASHunter asks
 before running it.
 
 ## How liveness is decided

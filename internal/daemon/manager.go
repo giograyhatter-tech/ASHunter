@@ -785,6 +785,25 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 		dbCh <- dbMsg{ckpt: true, pass: p.Passes + 1, low: 0}
 	}
 	shutdown()
+	// The scan may have ended *because* the egress died: through a dead proxy
+	// every connection fails at once and the last IPs look silent. Check once
+	// more before trusting the result.
+	if runErr == nil && outer.Err() == nil {
+		wdMu.Lock()
+		already := egressErr != nil
+		wdMu.Unlock()
+		if !already {
+			vctx, cancel := context.WithTimeout(outer, 20*time.Second)
+			err := probe.Verify(vctx, eg)
+			cancel()
+			if err != nil && outer.Err() == nil {
+				wdMu.Lock()
+				egressErr = err
+				wdMu.Unlock()
+				m.log.Printf("scan #%d AS%d: %v at the end of the scan: not trusting its last part", run.ID, run.ASN, err)
+			}
+		}
+	}
 	wdMu.Lock()
 	eErr, gAt, gPass, gLow := egressErr, goodAt, goodPass, goodLow
 	wdMu.Unlock()
