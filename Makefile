@@ -17,6 +17,7 @@ fmt:
 
 install: build
 	install -m 0755 bin/ashunter /usr/local/bin/ashunter
+	[ -e /usr/bin/ashunter ] && [ ! -L /usr/bin/ashunter ] || ln -sfn /usr/local/bin/ashunter /usr/bin/ashunter
 	install -m 0644 deploy/ashunter.service /etc/systemd/system/ashunter.service
 	install -d -m 0755 /usr/share/ASHunter
 	systemctl daemon-reload

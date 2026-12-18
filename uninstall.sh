@@ -11,6 +11,7 @@ if command -v systemctl >/dev/null 2>&1; then
   rm -f /etc/systemd/system/ashunter.service
   systemctl daemon-reload || true
 fi
+if [ "$(readlink /usr/bin/ashunter 2>/dev/null)" = /usr/local/bin/ashunter ]; then rm -f /usr/bin/ashunter; fi
 rm -f /usr/local/bin/ashunter /run/ashunter/ashunter.sock
 
 if [ "${1:-}" = "--purge" ]; then

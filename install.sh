@@ -78,6 +78,11 @@ else
   install_binary || { info "no release binary available, building from source"; install_source; }
 fi
 ok "installed $("$BIN" version)"
+# sudo may use a secure_path without /usr/local/bin (Kali, Debian): a link in
+# /usr/bin makes 'sudo ashunter' work everywhere. A real file there is left alone.
+if [ ! -e /usr/bin/ashunter ] || [ -L /usr/bin/ashunter ]; then
+  ln -sfn "$BIN" /usr/bin/ashunter
+fi
 
 install -d -m 0755 "$DATA"
 install -d -m 0750 "$STATE"
