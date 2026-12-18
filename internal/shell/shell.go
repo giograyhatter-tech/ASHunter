@@ -257,6 +257,8 @@ func (c *Client) run(line string) bool {
 			}
 			line += " -y"
 		}
+	case "nmap":
+		return c.nmapCmd(args[1:])
 	case "schedule", "sched":
 		if len(args) > 1 && strings.ToLower(args[1]) == "edit" {
 			return c.editCrontab()

@@ -345,6 +345,34 @@ func (s *Store) Checkpoint(tx *sql.Tx, id int64, pass int, cursor int64) error {
 	return err
 }
 
+func (s *Store) SetRunParams(id int64, params any) error {
+	b, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.Exec(`UPDATE runs SET params=? WHERE id=?`, string(b), id)
+	return err
+}
+
+// RollbackRun discards observations recorded at or after sinceUnix and moves
+// the resume point back. Returns how many observations were dropped.
+func (s *Store) RollbackRun(id, sinceUnix int64, pass int, cursor int64) (int64, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	r, err := tx.Exec(`DELETE FROM obs WHERE run_id=? AND ts>=?`, id, sinceUnix)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := r.RowsAffected()
+	if _, err := tx.Exec(`UPDATE runs SET pass=?, cursor=? WHERE id=?`, pass, cursor, id); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
 func (s *Store) SetRunStats(id int64, stats any) error {
 	b, err := json.Marshal(stats)
 	if err != nil {

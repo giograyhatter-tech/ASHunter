@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `nmap [ASN] [prefix]`: writes the alive IPs to a `targets.txt` and prepares an
+  output folder (`_nmap/<timestamp>/` next to the results), then types the
+  suggested nmap command into the console so flags can be changed before
+  pressing Enter. Through a proxy it uses proxychains4 with its own config.
+  `_nmap/latest` points to the last run, ready for Metasploit's `db_import`.
+- Egress detection that tells apart a direct link, Tor or any SOCKS5 proxy,
+  transparent interception (e.g. a Tor gateway VM) and no connectivity. The
+  SOCKS5 port is also looked for on the default gateway. `egress tor` and
+  `egress direct` refuse anything else. Never falls back to a direct link.
+- The egress is re-checked during a scan (`egress.check`); if it changes or
+  disappears the scan is aborted, recent observations are discarded and it can
+  be resumed. `scan resume #id -f` accepts a different egress.
+- Separate limits for scans through a proxy: `proxy.rate`, `proxy.threads`,
+  `proxy.timeout`.
+
+### Removed
+- `nmap.xml` and the OS guess, RTT, TTL and TCP fingerprint fields of
+  `metadata.json`: ASHunter is a liveness probe. Run nmap through `nmap` for
+  service detection.
+
 ## [1.0.0]
 
 ### Added

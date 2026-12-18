@@ -37,6 +37,12 @@ type Params struct {
 	Egress   string   `json:"egress"`
 	FWRatio  float64  `json:"fw_ratio"`
 	FWMin    int      `json:"fw_minsample"`
+
+	EgressCheck  string `json:"egress_check"`
+	EgressKey    string `json:"egress_key,omitempty"` // locked at first start
+	ProxyRate    int    `json:"proxy_rate"`
+	ProxyThreads int    `json:"proxy_threads"`
+	ProxyTimeout string `json:"proxy_timeout"`
 }
 
 type Progress struct {
@@ -66,6 +72,8 @@ type Stats struct {
 	Duration  float64 `json:"duration_s"`
 	Rate      float64 `json:"rate"`
 	Egress    string  `json:"egress"`
+	ExitIP    string  `json:"exit_ip,omitempty"`
+	Tor       bool    `json:"tor"`
 	Reduced   bool    `json:"reduced_mode"`
 	Passes    int     `json:"passes"`
 	History   string  `json:"history"`
@@ -311,11 +319,38 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	if err != nil {
 		return err
 	}
+	// A scan is locked to the egress it started with: never resume a Tor scan
+	// on a direct route (or the other way round).
+	if p.EgressKey != "" && p.EgressKey != eg.Key() {
+		return fmt.Errorf("egress changed since this scan started (was %s, now %s): refusing to continue; restore it, or accept the new one with 'scan resume #%d -f'",
+			p.EgressKey, eg.Key(), run.ID)
+	}
+	if p.EgressKey == "" {
+		p.EgressKey = eg.Key()
+		if err := m.st.SetRunParams(run.ID, p); err != nil {
+			return err
+		}
+	}
 	plan := probe.Plan{Ports: p.Ports, AckPort: p.AckPort, Canary: p.Canary, ICMP: p.ICMP,
 		Rate: p.Rate, Wait: wait, Timeout: timeout, Threads: p.Threads}
 	if eg.Reduced() {
 		plan.ICMP, plan.AckPort = false, 0
 	}
+	if eg.Socks != nil {
+		// Respect Tor/proxy limits: fewer streams, slower, longer timeouts.
+		plan.Rate, plan.Threads = p.ProxyRate, p.ProxyThreads
+		if d, err := time.ParseDuration(p.ProxyTimeout); err == nil {
+			plan.Timeout = d
+		}
+	}
+	checkEvery, _ := time.ParseDuration(p.EgressCheck)
+	if checkEvery < 2*time.Second {
+		checkEvery = 15 * time.Second
+	}
+	// From here on ctx is also cancelled by the egress watchdog.
+	outer := ctx
+	ctx, abortScan := context.WithCancel(outer)
+	defer abortScan()
 	eng, err := probe.New(eg, plan, space)
 	if err != nil {
 		return err
@@ -545,7 +580,56 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 		}
 	}()
 
+	// Egress watchdog: if the path changes (e.g. Tor turned on/off) or
+	// connectivity drops, abort and roll back to the last verified point.
+	var wdMu sync.Mutex
+	var egressErr error
+	goodAt := time.Now()
+	goodPass, goodLow := pass, start
+	wdCtx, wdCancel := context.WithCancel(outer)
+	wdDone := make(chan struct{})
+	go func() {
+		defer close(wdDone)
+		t := time.NewTicker(checkEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-wdCtx.Done():
+				return
+			case <-t.C:
+			}
+			at := time.Now()
+			trMu.Lock()
+			tt, cp := tr, curPass
+			trMu.Unlock()
+			var low uint64
+			if tt != nil {
+				low, _ = tt.state()
+			}
+			vctx, cancel := context.WithTimeout(wdCtx, 20*time.Second)
+			err := probe.Verify(vctx, eg)
+			cancel()
+			if wdCtx.Err() != nil {
+				return // shutting down or stopped: not an egress problem
+			}
+			wdMu.Lock()
+			if err != nil {
+				egressErr = err
+				wdMu.Unlock()
+				m.log.Printf("scan #%d AS%d: %v: aborting", run.ID, run.ASN, err)
+				abortScan()
+				return
+			}
+			if tt != nil {
+				goodAt, goodPass, goodLow = at, cp, low
+			}
+			wdMu.Unlock()
+		}
+	}()
+
 	shutdown := func() {
+		wdCancel()
+		<-wdDone
 		close(ckStop)
 		<-ckDone
 		close(hotStop)
@@ -645,6 +729,33 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 		dbCh <- dbMsg{ckpt: true, pass: p.Passes + 1, low: 0}
 	}
 	shutdown()
+	wdMu.Lock()
+	eErr, gAt, gPass, gLow := egressErr, goodAt, goodPass, goodLow
+	wdMu.Unlock()
+	if eErr != nil {
+		// Replies received after the last verified point may come from the
+		// new path (e.g. a Tor gateway answering for everyone): discard them.
+		n, err := m.st.RollbackRun(run.ID, gAt.Unix(), gPass, int64(gLow))
+		if err != nil {
+			m.log.Printf("scan #%d: rollback: %v", run.ID, err)
+		}
+		if prev, err := m.st.LoadObs(run.ID); err == nil {
+			mu.Lock()
+			for k := range hosts {
+				delete(hosts, k)
+			}
+			for _, s := range prev {
+				if o, ok := fromStore(s); ok {
+					addObs(o)
+				}
+			}
+			mu.Unlock()
+		}
+		alive, filtered := writeTree(false)
+		m.w.WriteTree(run.ASN, tree, alive, filtered, scanInfo("interrupted"))
+		return fmt.Errorf("%v; scan aborted, %d observations since %s discarded (scan resume #%d once the egress is back)",
+			eErr, n, gAt.Format("15:04:05"), run.ID)
+	}
 	if runErr != nil {
 		alive, filtered := writeTree(false)
 		m.w.WriteTree(run.ASN, tree, alive, filtered, scanInfo("interrupted"))
@@ -669,7 +780,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 		alive[i].FirstSeen = first[cidr.IPStr(alive[i].IP)]
 	}
 	var added, removed []string
-	stats := Stats{Targets: space.N, Alive: len(alive), Filtered: len(filtered), Egress: eg.String(),
+	stats := Stats{Targets: space.N, Alive: len(alive), Filtered: len(filtered), Egress: eg.String(), ExitIP: eg.ExitIP, Tor: eg.IsTor,
 		Reduced: eg.Reduced(), Passes: p.Passes, Prefixes: len(prefixes)}
 	cur := map[string]bool{}
 	for _, h := range alive {
@@ -707,8 +818,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	if err := m.w.WriteTree(run.ASN, tree, alive, filtered, scanInfo("done")); err != nil {
 		return err
 	}
-	xml := output.NmapXML(run.ASN, run.ID, alive, plan.Ports, startedAt, end, eg.Reduced())
-	hist, err := m.w.Final(run.ASN, run.ID, startedAt, alive, added, removed, stats, xml)
+	hist, err := m.w.Final(run.ASN, run.ID, startedAt, alive, added, removed, stats)
 	if err != nil {
 		return err
 	}

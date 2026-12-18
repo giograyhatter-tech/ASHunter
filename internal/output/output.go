@@ -1,6 +1,6 @@
 // Package output writes the results tree to disk:
 //
-//	<base>/AS64500/nmap.xml, changes.log, _history/
+//	<base>/AS64500/changes.log, _history/
 //	<base>/AS64500/<prefix>/alives.txt + metadata.json   (nested: matryoshka)
 //
 // Writes are atomic (temp file + rename) and only files whose content changes
@@ -22,7 +22,6 @@ import (
 
 	"github.com/giograyhatter-tech/ASHunter/internal/analyze"
 	"github.com/giograyhatter-tech/ASHunter/internal/cidr"
-	"github.com/giograyhatter-tech/ASHunter/internal/probe"
 )
 
 type Writer struct{ Base string }
@@ -167,27 +166,11 @@ func pruneStale(asDir string, expected map[string]bool) error {
 	})
 }
 
-type probeMeta struct {
-	State string  `json:"state"`
-	TTL   int     `json:"ttl,omitempty"`
-	Win   int     `json:"win,omitempty"`
-	Opts  string  `json:"tcp_opts,omitempty"`
-	RTTms float64 `json:"rtt_ms,omitempty"`
-	From  string  `json:"from,omitempty"`
-}
-
+// hostMeta says why an IP counts as alive and since when.
 type hostMeta struct {
-	Confidence string               `json:"confidence"`
-	Reason     string               `json:"reason"`
-	RTTms      float64              `json:"rtt_ms,omitempty"`
-	TTL        int                  `json:"ttl,omitempty"`
-	InitialTTL int                  `json:"ttl_initial,omitempty"`
-	Hops       int                  `json:"hops,omitempty"`
-	OS         string               `json:"os_guess,omitempty"`
-	Open       []int                `json:"open,omitempty"`
-	Closed     []int                `json:"closed,omitempty"`
-	Probes     map[string]probeMeta `json:"probes"`
-	FirstSeen  string               `json:"first_seen,omitempty"`
+	Confidence string `json:"confidence"`
+	Reason     string `json:"reason"`
+	FirstSeen  string `json:"first_seen,omitempty"`
 }
 
 type scanMeta struct {
@@ -212,8 +195,6 @@ type prefixMeta struct {
 	FWHosts  map[string]string   `json:"filtered_hosts,omitempty"`
 }
 
-func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
-
 func ts(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -223,43 +204,7 @@ func ts(t time.Time) string {
 
 // HostMeta builds the metadata of an alive IP.
 func HostMeta(h HostInfo) hostMeta {
-	m := hostMeta{
-		Confidence: h.V.Conf,
-		Reason:     h.V.Reason,
-		Open:       h.V.Open,
-		Closed:     h.V.Closed,
-		Probes:     map[string]probeMeta{},
-	}
-	var best time.Duration
-	var ttl uint8
-	if h.H != nil {
-		if e, ok := h.H.Obs[probe.ProbeICMP]; ok {
-			ttl = e.TTL
-		}
-		for name, o := range h.H.Obs {
-			pm := probeMeta{State: o.State, TTL: int(o.TTL), Win: int(o.Win), Opts: o.Opts, RTTms: ms(o.RTT)}
-			if o.Src != 0 {
-				pm.From = cidr.IPStr(o.Src)
-			}
-			m.Probes[name] = pm
-			if name == probe.ProbeUnreach {
-				continue
-			}
-			if o.RTT > 0 && (best == 0 || o.RTT < best) {
-				best = o.RTT
-			}
-			if ttl == 0 && o.TTL != 0 {
-				ttl = o.TTL
-			}
-		}
-	}
-	m.RTTms = ms(best)
-	if ttl != 0 {
-		m.TTL = int(ttl)
-		m.InitialTTL = probe.InitialTTL(ttl)
-		m.Hops = m.InitialTTL - m.TTL
-		m.OS = probe.OSGuess(ttl)
-	}
+	m := hostMeta{Confidence: h.V.Conf, Reason: h.V.Reason}
 	if h.FirstSeen > 0 {
 		m.FirstSeen = ts(time.Unix(h.FirstSeen, 0))
 	}
@@ -297,12 +242,9 @@ func buildMeta(asn int, n *cidr.Node, alive, filtered []HostInfo, scan ScanInfo)
 	return m
 }
 
-// Final stores nmap.xml, the _history snapshot and the change log.
-func (w *Writer) Final(asn int, runID int64, when time.Time, alive []HostInfo, added, removed []string, stats any, nmapXML []byte) (string, error) {
+// Final stores the _history snapshot and the change log.
+func (w *Writer) Final(asn int, runID int64, when time.Time, alive []HostInfo, added, removed []string, stats any) (string, error) {
 	asDir := w.ASDir(asn)
-	if err := WriteFile(filepath.Join(asDir, "nmap.xml"), nmapXML); err != nil {
-		return "", err
-	}
 	hdir := filepath.Join(asDir, "_history", fmt.Sprintf("%s_run%d", when.Format("20060102-150405"), runID))
 	if err := WriteFile(filepath.Join(hdir, "snapshot.txt"), ipList(alive)); err != nil {
 		return "", err

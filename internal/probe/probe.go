@@ -77,35 +77,56 @@ type Engine interface {
 	Close()
 }
 
-// Egress describes where traffic leaves from and which probing mode applies.
+// Egress describes where traffic leaves from and which engine probes it.
 type Egress struct {
-	Mode   string // raw | direct | socks
-	Socks  *netx.Socks
-	Detail string
-	At     time.Time
+	Mode        string      // direct | tor-socks | socks
+	Engine      string      // raw | connect
+	Socks       *netx.Socks // set for tor-socks and socks
+	IsTor       bool
+	ExitIP      string
+	Transparent bool // the default route intercepts TCP (Tor gateway, transparent proxy)
+	Detail      string
+	At          time.Time
 }
 
 func (e Egress) String() string {
-	switch e.Mode {
-	case "socks":
-		return "socks (" + e.Socks.String() + ")"
-	default:
-		return e.Mode
+	s := e.Mode + " (" + e.Engine + ")"
+	if e.Socks != nil {
+		s = e.Mode + " via " + e.Socks.Addr
 	}
+	if e.ExitIP != "" {
+		s += " · exit " + e.ExitIP
+	}
+	return s
 }
 
-// Reduced reports reduced mode (no ICMP, no TTL, no ACK).
-func (e Egress) Reduced() bool { return e.Mode != "raw" }
+// Key identifies the egress path; a scan only resumes on the same key.
+func (e Egress) Key() string {
+	k := e.Mode + "/" + e.Engine
+	if e.Socks != nil {
+		k += "/" + e.Socks.Addr
+	}
+	return k
+}
+
+// Reduced reports reduced mode (TCP connect: no ICMP, no TTL, no ACK).
+func (e Egress) Reduced() bool { return e.Engine != "raw" }
 
 // New builds the engine that matches the detected egress.
 func New(eg Egress, plan Plan, space *cidr.Space) (Engine, error) {
-	switch eg.Mode {
+	switch eg.Engine {
 	case "raw":
+		if eg.Socks != nil || eg.Mode != "direct" {
+			return nil, fmt.Errorf("refusing raw probes on a %s egress", eg.Mode)
+		}
 		return newRaw(plan, space)
-	case "direct", "socks":
+	case "connect":
+		if eg.Mode != "direct" && eg.Socks == nil {
+			return nil, fmt.Errorf("egress %s has no proxy: refusing a direct connection", eg.Mode)
+		}
 		return newConnect(plan, eg.Socks), nil
 	}
-	return nil, fmt.Errorf("unknown egress mode %q", eg.Mode)
+	return nil, fmt.Errorf("unknown egress engine %q", eg.Engine)
 }
 
 // pacer limits the global rate (packets or connections per second).
@@ -157,7 +178,8 @@ func cookie(key uint64, ip uint32, port uint16, kind byte) uint32 {
 	return uint32(mix(key ^ uint64(ip)<<16 ^ uint64(port) ^ uint64(kind)<<56))
 }
 
-// InitialTTL estimates the initial TTL of the remote system.
+// InitialTTL estimates the initial TTL of the remote system. The firewall
+// heuristic uses it to compare the hop count of ICMP and TCP answers.
 func InitialTTL(ttl uint8) int {
 	switch {
 	case ttl == 0:
@@ -171,18 +193,4 @@ func InitialTTL(ttl uint8) int {
 	default:
 		return 255
 	}
-}
-
-func OSGuess(ttl uint8) string {
-	switch InitialTTL(ttl) {
-	case 32:
-		return "embedded/legacy"
-	case 64:
-		return "Linux/Unix/BSD/macOS"
-	case 128:
-		return "Windows"
-	case 255:
-		return "network device/Solaris"
-	}
-	return ""
 }

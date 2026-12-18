@@ -14,7 +14,7 @@ internal/shell      msfconsole-style client
 internal/daemon     service: queue, scans, scheduler, command handlers
 internal/probe      raw and connect engines, egress detection
 internal/analyze    liveness verdicts and firewall heuristics
-internal/output     results tree, metadata.json, nmap.xml, history
+internal/output     results tree, metadata.json, history
 internal/store      SQLite persistence
 internal/sources    RIPEstat, RADB and file prefix sources
 internal/sched      crontab-style schedules

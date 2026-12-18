@@ -209,6 +209,8 @@ func (s *session) exec(line string) {
 		}
 	case "__crontab":
 		s.cmdCrontab(args)
+	case "__nmap":
+		s.cmdNmap(args)
 	default:
 		s.ef("unknown command %q (type 'help')", cmd)
 	}
@@ -345,21 +347,25 @@ func (s *session) cmdEgress() {
 		s.ef("%v", err)
 		return
 	}
-	mode := "full mode: ICMP + SYN + ACK, TTL and RTT"
+	// Detection already went through the very path scans will use, so what
+	// is printed here is what the next scan gets.
+	engine := "raw (full mode: ICMP + SYN + ACK + canary)"
 	if eg.Reduced() {
-		mode = "REDUCED mode: TCP connect only, no ICMP/TTL, RTT includes the proxy"
+		engine = "connect (reduced mode: TCP connect, no ICMP/ACK/canary)"
 	}
-	s.pf("Egress  %s\n        %s\n        %s", eg, eg.Detail, mode)
-	isTor, ip, err := probe.TorInfo(s.ctx, eg)
-	if err != nil {
-		s.pf("Tor     could not check: %v", err)
-		return
+	s.pf("Egress   %s", eg)
+	if eg.Detail != "" {
+		s.pf("         %s", eg.Detail)
 	}
-	yes := "no"
-	if isTor {
-		yes = "yes"
+	s.pf("Engine   %s", engine)
+	tor := "no"
+	if eg.IsTor {
+		tor = "yes"
 	}
-	s.pf("Tor     %s · exit IP %s", yes, ip)
+	s.pf("Tor      %s", tor)
+	if eg.ExitIP == "" {
+		s.pf("Exit IP  unknown (check.torproject.org not reachable)")
+	}
 }
 
 // ---------------- AS cases ----------------
@@ -833,9 +839,10 @@ func (s *session) cmdScan(args []string) {
 			s.ef("scan #%d is not active (%s)", id, r.Status)
 		}
 	case "resume":
+		args, force := has(args, "-f")
 		id, _ := takeID(args)
 		if id == 0 {
-			s.ef("usage: scan resume #<id>")
+			s.ef("usage: scan resume #<id> [-f]")
 			return
 		}
 		r, err := s.d.st.GetRun(id)
@@ -850,6 +857,18 @@ func (s *session) cmdScan(args []string) {
 		if a, ok := s.d.st.ActiveRun(r.ASN); ok {
 			s.ef("AS%d already has scan #%d %s", r.ASN, a.ID, a.Status)
 			return
+		}
+		if force {
+			// Accept a different egress than the one the scan started with.
+			var p Params
+			if json.Unmarshal([]byte(r.Params), &p) == nil && p.EgressKey != "" {
+				p.EgressKey = ""
+				if err := s.d.st.SetRunParams(id, p); err != nil {
+					s.ef("%v", err)
+					return
+				}
+				s.pf("Scan #%d will continue through the egress detected now", id)
+			}
 		}
 		s.d.st.SetRunStatus(id, "queued", "")
 		s.d.mgr.Wake()
@@ -1068,28 +1087,6 @@ func (s *session) cmdResults(args []string) {
 		return
 	}
 	res, _ := s.d.st.Results(r.ID, analyze.Alive)
-	obs, _ := s.d.st.LoadObs(r.ID)
-	type agg struct {
-		ttl int
-		rtt int64
-	}
-	meta := map[string]*agg{}
-	for _, o := range obs {
-		if o.Probe == probe.ProbeUnreach {
-			continue
-		}
-		a := meta[o.IP]
-		if a == nil {
-			a = &agg{}
-			meta[o.IP] = a
-		}
-		if (o.Probe == probe.ProbeICMP || a.ttl == 0) && o.TTL > 0 {
-			a.ttl = o.TTL
-		}
-		if o.RTTus > 0 && (a.rtt == 0 || o.RTTus < a.rtt) {
-			a.rtt = o.RTTus
-		}
-	}
 	sort.Slice(res, func(a, b int) bool {
 		x, _ := cidr.ParseIP(res[a].IP)
 		y, _ := cidr.ParseIP(res[b].IP)
@@ -1115,24 +1112,15 @@ func (s *session) cmdResults(args []string) {
 			continue
 		}
 		shown++
-		ttl, rtt := "-", "-"
-		if a := meta[x.IP]; a != nil {
-			if a.ttl > 0 {
-				ttl = strconv.Itoa(a.ttl)
-			}
-			if a.rtt > 0 {
-				rtt = fmt.Sprintf("%.1fms", float64(a.rtt)/1000)
-			}
-		}
-		rows = append(rows, []string{x.IP, ttl, rtt, x.Reason})
+		rows = append(rows, []string{x.IP, x.Reason})
 	}
 	if total == 0 {
 		s.pf("No alive hosts in scan #%d", r.ID)
 		return
 	}
-	s.table([]string{"IP", "TTL", "RTT", "REASON"}, rows)
+	s.table([]string{"IP", "REASON"}, rows)
 	if total > shown {
-		s.pf("... %d more. Full lists: %s/**/alives.txt", total-shown, s.d.w.ASDir(r.ASN))
+		s.pf("... %d more. Full lists: the alives.txt files under %s", total-shown, s.d.w.ASDir(r.ASN))
 	}
 	s.pf("%d alive · scan #%d (%s)", total, r.ID, fmtTime(r.Finished))
 }

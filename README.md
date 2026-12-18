@@ -35,20 +35,21 @@ history of what appeared and disappeared.
   with CIDRs, single IPs or `a-b` ranges, even pasted from a web page.
 - **Matryoshka layout**: nested prefixes become nested folders, and every IP is
   probed once and listed once, in the most specific prefix that contains it.
-- **Liveness probing** with ICMP echo, SYN to configurable ports and a bare ACK
-  (hand-built raw packets, as root), recording TTL, RTT, TCP window and options.
+- **Fast liveness probe**: ICMP echo, SYN to a few configurable ports and a bare
+  ACK, hand-built raw packets (as root). It only answers "does this IP respond?".
 - **Firewall heuristics** before an IP counts as alive: a random canary port and
   saturated /24 blocks answering with identical TCP signatures.
-- **Egress auto-detection**: full raw mode on a direct link; automatic reduced
-  mode (TCP connect) when traffic leaves through SOCKS5/Tor/proxychains; refuses
-  to scan when there is no egress (fail-closed).
+- **Egress detection**: tells a direct link from a transparent Tor gateway, a
+  SOCKS5 proxy and no connectivity. Behind a proxy it switches to a reduced
+  TCP-connect probe; it never falls back to a direct connection on its own, and
+  a scan stops if the egress changes or disappears.
 - **Resilient**: progress is checkpointed; a crash or reboot resumes the scan
   where it stopped. `scan stop` / `scan resume` at will.
 - **Always-on service** (systemd) with crontab scheduling: `schedule add 30 2 * * 1-5`,
   `@daily`, `@every 6h`, or `schedule edit` to edit everything like `crontab -e`.
 - **History and diffs** between scans, plus a `changes.log` of every `+IP`/`-IP`.
-- **Standard formats**: `alives.txt` (one IP per line), `metadata.json`, and an
-  nmap-format `nmap.xml` that Metasploit imports with `db_import`. SQLite database.
+- **Plain files**: `alives.txt` (one IP per line) with a `metadata.json` next to
+  it, plus a SQLite database.
 
 ## Install
 
@@ -101,26 +102,43 @@ Type `help` in the console for every command, and `help <command>` for details.
 
 ## Results on disk
 
-Each IP appears in exactly one `alives.txt`: the one of the most specific prefix
-that contains it. To use the whole AS, glob it:
-
-```bash
-cat /usr/share/ASHunter/AS64500/**/alives.txt        # bash: shopt -s globstar
-nmap -sV -iL <(find /usr/share/ASHunter/AS64500 -name alives.txt -exec cat {} +)
-```
-
 ```text
 /usr/share/ASHunter/
 └── AS64500/
-    ├── nmap.xml              # msf> db_import /usr/share/ASHunter/AS64500/nmap.xml
     ├── changes.log           # 2026-12-18T02:30:12Z +203.0.113.7 run=3
     ├── _history/             # per scan: snapshot.txt, diff.txt, stats.json
     └── 203.0.113.0_24/
         ├── alives.txt        # IPs of the /24 that are not in any sub-prefix
-        ├── metadata.json     # TTL, RTT, OS guess, open/closed ports, reasons, first seen
+        ├── metadata.json     # per IP: why it counts as alive, confidence, first seen
         └── 203.0.113.128_25/
             ├── alives.txt
             └── metadata.json
+```
+
+Each IP appears in exactly one `alives.txt`: the one of the most specific prefix
+that contains it. To get every alive IP of the AS in one list:
+
+```bash
+find /usr/share/ASHunter/AS64500 -name alives.txt -exec cat {} +
+```
+
+`metadata.json` of a prefix:
+
+```json
+{
+  "prefix": "203.0.113.0/24",
+  "asn": "AS64500",
+  "children": ["203.0.113.128/25"],
+  "scan": { "run_id": 3, "status": "done", "egress": "direct (raw)", "reduced_mode": false },
+  "total_ips": 256,
+  "alive": 2,
+  "filtered": 1,
+  "hosts": {
+    "203.0.113.7":  { "confidence": "high",   "reason": "icmp echo; tcp open 443", "first_seen": "2026-12-18T02:30:12Z" },
+    "203.0.113.20": { "confidence": "medium", "reason": "RST on 80",               "first_seen": "2026-12-18T02:30:14Z" }
+  },
+  "filtered_hosts": { "203.0.113.99": "canary port open: something answers on any port" }
+}
 ```
 
 Files are written live during a scan (atomically, only when they change), so
@@ -131,6 +149,36 @@ The database (`/var/lib/ashunter/ashunter.db`) is plain SQLite:
 ```bash
 sqlite3 /var/lib/ashunter/ashunter.db "SELECT ip, reason FROM results WHERE verdict='alive' LIMIT 10"
 ```
+
+## Going further with nmap
+
+ASHunter only tells which IPs respond. For services, `nmap` in the console
+prepares an nmap run on the alive IPs of the AS (or of one prefix) and puts
+everything in place:
+
+```text
+ashunter(AS64500) > nmap 203.0.113.0/24
+[*] Input   42 alive IPs of AS64500 203.0.113.0/24 → /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000/targets.txt
+[*] Output  /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000
+[*] Egress  direct (raw) · exit 198.51.100.7
+[*] Suggested command below: change or add flags and press Enter to run it. An empty line cancels.
+nmap> nmap -sV -Pn -n -iL .../targets.txt -oA .../nmap█
+```
+
+The command is only a suggestion, already typed in: edit it (`-p-`, `-sC`,
+`--top-ports 100`...) and press Enter. nmap runs in your terminal; Ctrl+C stops
+it. Its output (`nmap.xml`, `nmap.nmap`, `nmap.gnmap`) stays next to the
+targets, and `_nmap/latest` always points to the last run:
+
+```text
+msf6 > db_import /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/latest/nmap.xml
+```
+
+When the egress is Tor or a SOCKS5 proxy, the suggested command goes through
+`proxychains4` with a config written for that run (the system one is not
+touched) and uses `-sT`; if the edited command drops proxychains, ASHunter asks
+before running it. Without a terminal (`ashunter nmap AS64500 | ...`) the
+command is printed instead of run.
 
 ## How liveness is decided
 
@@ -145,20 +193,51 @@ On top of that, if almost every IP of a /24 answers with the very same TCP
 signature (states, TTL, window, options), the block is treated as a firewall
 answering for everyone (`fw.ratio`, `fw.minsample`). IPs with TCP-only evidence
 in a /24 stay pending until the block has a big enough sample, so the live files
-never list firewall ghosts. ICMP vs TCP hop-count mismatches are flagged as a
-possible middlebox in the metadata.
+never list firewall ghosts. ICMP vs TCP hop-count mismatches are noted in the
+reason as a possible middlebox.
 
 ## Egress modes
 
-| Mode | When | Probes |
-|---|---|---|
-| `raw` | ICMP/SYN reach the Internet directly (root) | ICMP, SYN, ACK, canary; TTL and RTT |
-| `socks` | a SOCKS5 proxy is configured or detected (`ALL_PROXY`, proxychains, Tor 9050/9150) | TCP connect through the proxy; the proxy reply tells *refused* from *unreachable* |
-| `direct` | TCP gets out but raw does not (transparent proxy) | TCP connect |
+ASHunter tells apart four situations before every scan:
 
-`egress auto` (default) picks the first mode that works and refuses to scan if
-none does. Force one with `setg egress socks5://127.0.0.1:9050`. Run `egress`
-in the console to re-detect and check whether you exit through Tor.
+| Situation | What ASHunter does |
+|---|---|
+| Direct link | Full probe with raw packets (ICMP, SYN, ACK, canary) |
+| Tor or any SOCKS5 proxy | Reduced probe: TCP connect through the proxy; the proxy's reply tells *refused* (host exists) from *unreachable* |
+| Transparent interception (a Tor gateway, a transparent proxy) | Raw probes are useless there: the gateway would answer SYN-ACK for every IP. ASHunter detects it (connections to addresses that cannot exist succeed) and switches to the gateway's SOCKS5 port, or refuses to scan |
+| No connectivity | Refuses to scan |
+
+A SOCKS5 port is looked for, in this order, in `ASHUNTER_SOCKS`, `ALL_PROXY`,
+the proxychains config, the default gateway on port 9050 and 127.0.0.1:9050/9150.
+Nothing is assumed to run on localhost and nothing in the system is changed:
+interfaces, routes, firewall, DNS and Tor stay as they are.
+
+| `egress` value | Meaning |
+|---|---|
+| `auto` (default) | Use what is detected. Never falls back to direct when a proxy or interception is seen |
+| `direct` | Only a direct link; refuses if traffic is intercepted |
+| `tor` | Only through Tor; refuses if the exit is not Tor |
+| `socks5://host:port` | Only through that proxy |
+
+During a scan the egress is checked again every `egress.check`. If it changes
+or disappears (Tor stopped, kill switch, proxy down), the scan is aborted at
+once, observations taken since the last good check are discarded and the scan
+is left as failed, ready for `scan resume`. A scan started through one egress
+does not resume through another unless forced with `scan resume #id -f`.
+
+`egress` in the console runs the detection and shows the mode, the probe engine,
+the proxy, whether the exit is Tor and the public exit IP: exactly what the next
+scan will use. Example behind a Tor gateway VM whose default route is the
+gateway:
+
+```text
+ashunter > setg egress tor
+ashunter > egress
+Egress   tor-socks via 10.0.0.1:9050 · exit 192.0.2.10
+         transparent interception detected; Tor SOCKS5 on the default gateway
+Engine   connect (reduced mode: TCP connect, no ICMP/ACK/canary)
+Tor      yes
+```
 
 ## Options
 
@@ -176,7 +255,11 @@ selected AS, `setg` globally.
 | `wait` | 2s | wait for late replies (raw) |
 | `timeout` | 3s | per connection (connect/socks) |
 | `threads` | 200 | concurrent connections (connect/socks) |
-| `egress` | auto | auto, raw, direct or socks5://host:port |
+| `egress` | auto | auto, direct, tor or socks5://host:port |
+| `egress.check` | 15s | how often the egress is re-checked during a scan |
+| `proxy.rate` | 25 | connections/s through a proxy |
+| `proxy.threads` | 16 | concurrent connections through a proxy |
+| `proxy.timeout` | 20s | per connection through a proxy |
 | `fw.ratio` | 0.95 | share of a /24 answering identically to call it a firewall |
 | `fw.minsample` | 64 | settled IPs of a /24 before deciding |
 | `sources` | ripe,radb | prefix sources |

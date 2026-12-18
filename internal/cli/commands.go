@@ -20,7 +20,7 @@ var Commands = []Cmd{
 	{"status", nil, "status", "Service state, network egress, running scan and last result", "Core"},
 	{"use", nil, "use <ASN>", "Select an AS as the working context (like 'use' in msfconsole)", "Core"},
 	{"back", nil, "back", "Leave the AS context", "Core"},
-	{"egress", nil, "egress", "Re-detect the egress path (raw / socks / direct) and check Tor", "Core"},
+	{"egress", nil, "egress", "Detect the egress (direct / Tor / SOCKS5 / intercepted / none) and show what scans will use", "Core"},
 	{"version", nil, "version", "Show version", "Core"},
 	{"exit", nil, "exit", "Leave the console (the service keeps running)", "Core"},
 
@@ -31,13 +31,15 @@ var Commands = []Cmd{
 		"AS prefixes: manual, from a file, or re-synced with the public sources", "Cases"},
 	{"targets", nil, "targets [cidr] [-o file]", "Generate the list of possible IPs (defaults to the AS folder)", "Cases"},
 
-	{"scan", []string{"start", "stop", "resume"}, "scan [ASN] [-b] | scan stop [ASN|#id] | scan resume <#id>",
+	{"scan", []string{"start", "stop", "resume"}, "scan [ASN] [-b] | scan stop [ASN|#id] | scan resume <#id> [-f]",
 		"Start a manual scan and follow it (Ctrl+C sends it to the background; -b does not wait)", "Scanning"},
 	{"jobs", nil, "jobs [ASN]", "Recent scans and their state", "Scanning"},
 	{"watch", nil, "watch", "Follow the running scan", "Scanning"},
 	{"stats", nil, "stats [ASN] [#id]", "Statistics of the last (or given) scan", "Scanning"},
-	{"results", nil, "results [ASN] [cidr]", "Alive IPs of the last scan with TTL/RTT/reason", "Scanning"},
+	{"results", nil, "results [ASN] [cidr]", "Alive IPs of the last scan and why they count as alive", "Scanning"},
 	{"diff", nil, "diff [ASN] [#idA #idB]", "Changes between two scans (defaults to the last two)", "Scanning"},
+	{"nmap", nil, "nmap [ASN] [prefix]",
+		"Run nmap on the alive IPs: input list and output folder are set, the suggested command is typed in for you to edit, Enter runs it", "Scanning"},
 
 	{"schedule", []string{"list", "add", "del", "on", "off", "edit"},
 		"schedule list | add <min hour dom mon dow> [ASN] | add @daily [ASN] | del <id> | on|off <id> | edit",

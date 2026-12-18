@@ -31,10 +31,10 @@ a set ports 8080,22 >/dev/null
 a setg ports 8080,22
 a setg rate 500
 a setg wait 1s
-a setg egress raw
+a setg egress direct
 a show options
 
-# --- raw scan ---
+# --- direct scan (raw sockets) ---
 a scan "$AS"
 a stats "$AS"
 a results "$AS"
@@ -43,12 +43,11 @@ grep -q 127.0.0.2 "$DIR/127.0.0.0_29/alives.txt" && fail "127.0.0.2 duplicated i
 [ "$(find "$DIR" -name alives.txt -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 ] || fail "duplicated IPs across alives.txt"
 [ "$(find "$DIR" -name alives.txt -exec cat {} + | wc -l)" -eq 8 ] || fail "expected the 8 loopback IPs alive"
 grep -qE '"reason": ".*tcp open [0-9,]*8080' "$DIR/127.0.0.0_29/127.0.0.0_30/metadata.json" || fail "metadata.json lacks the open port"
-grep -q '"ttl"' "$DIR/127.0.0.0_29/127.0.0.0_30/metadata.json" || fail "metadata.json lacks TTL"
-grep -q 'portid="8080"' "$DIR/nmap.xml" || fail "nmap.xml lacks port 8080"
+grep -q '"first_seen"' "$DIR/127.0.0.0_29/127.0.0.0_30/metadata.json" || fail "metadata.json lacks first_seen"
 ls "$DIR/_history"/*/snapshot.txt >/dev/null || fail "no history snapshot"
 grep -q '+127.0.0.2' "$DIR/changes.log" || fail "changes.log lacks the first appearance"
 
-# --- connect scan (reduced mode) ---
+# --- second scan: nothing changed ---
 a setg egress direct
 a scan "$AS"
 a diff "$AS"

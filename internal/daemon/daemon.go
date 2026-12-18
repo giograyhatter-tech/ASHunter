@@ -240,6 +240,8 @@ func (d *Daemon) Enqueue(asn int, trigger string) (int64, error) {
 		Rate: atoi("rate"), Wait: d.opt(asn, "wait"), Timeout: d.opt(asn, "timeout"),
 		Threads: atoi("threads"), Passes: atoi("retries"), Egress: d.opt(asn, "egress"),
 		FWRatio: ratio, FWMin: atoi("fw.minsample"),
+		EgressCheck: d.opt(asn, "egress.check"), ProxyRate: atoi("proxy.rate"),
+		ProxyThreads: atoi("proxy.threads"), ProxyTimeout: d.opt(asn, "proxy.timeout"),
 	}
 	if p.Passes < 1 {
 		p.Passes = 1
