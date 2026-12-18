@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test -count=1 ./...
+
+      - name: Build
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          for target in amd64 arm64 386 arm; do
+            name="ashunter_linux_${target}"
+            out="build/${name}"
+            mkdir -p "$out"
+            GOARM=7 CGO_ENABLED=0 GOOS=linux GOARCH="$target" go build -trimpath \
+              -ldflags "-s -w -X github.com/giograyhatter-tech/ASHunter/internal/config.Version=${VERSION#v}" \
+              -o "$out/ashunter" ./cmd/ashunter
+            cp README.md LICENSE install.sh uninstall.sh deploy/ashunter.service "$out/"
+            tar -C build -czf "dist/${name}.tar.gz" "$name"
+          done
+          (cd dist && sha256sum *.tar.gz > checksums.txt)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/* \
+            --title "ASHunter ${{ github.ref_name }}" \
+            --notes-file <(awk "/^## \\[${GITHUB_REF_NAME#v}\\]/{f=1;next} /^## \\[/{f=0} f" CHANGELOG.md)

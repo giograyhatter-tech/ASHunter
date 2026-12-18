@@ -1,6 +1,6 @@
-// Package store persiste todo en SQLite (modo WAL): casos AS, prefijos,
-// opciones, escaneos, observaciones, resultados y programaciones.
-// El fichero es legible con cualquier cliente sqlite3.
+// Package store persists everything in SQLite (WAL mode): AS cases, prefixes,
+// options, scans, observations, results and schedules.
+// The file can be read with any sqlite3 client.
 package store
 
 import (
@@ -58,7 +58,7 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(4)
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("esquema: %w", err)
+		return nil, fmt.Errorf("schema: %w", err)
 	}
 	return &Store{DB: db}, nil
 }
@@ -80,7 +80,7 @@ func (s *Store) AddAS(asn int, name string) error {
 	_, err := s.DB.Exec(`INSERT INTO asns(asn,name,created) VALUES(?,?,?)`, asn, name, now())
 	if err != nil {
 		if s.HasAS(asn) {
-			return fmt.Errorf("AS%d ya existe", asn)
+			return fmt.Errorf("AS%d already exists", asn)
 		}
 		return err
 	}
@@ -119,6 +119,12 @@ func (s *Store) DelAS(asn int) error {
 	return tx.Commit()
 }
 
+// Compact returns freed pages to the filesystem after large deletions.
+func (s *Store) Compact() {
+	s.DB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	s.DB.Exec(`VACUUM`)
+}
+
 func (s *Store) ListAS() ([]AS, error) {
 	rows, err := s.DB.Query(`SELECT a.asn, a.name, a.created, (SELECT COUNT(*) FROM prefixes p WHERE p.asn=a.asn)
 		FROM asns a ORDER BY a.asn`)
@@ -137,7 +143,7 @@ func (s *Store) ListAS() ([]AS, error) {
 	return out, rows.Err()
 }
 
-// ---------- prefijos ----------
+// ---------- prefixes ----------
 
 type Prefix struct {
 	CIDR, Source string
@@ -161,7 +167,7 @@ func (s *Store) Prefixes(asn int) ([]Prefix, error) {
 	return out, rows.Err()
 }
 
-// AddPrefix inserta; si ya existe no cambia nada y devuelve false.
+// AddPrefix inserts; if it already exists nothing changes and it returns false.
 func (s *Store) AddPrefix(asn int, cidr, source string) (bool, error) {
 	r, err := s.DB.Exec(`INSERT OR IGNORE INTO prefixes(asn,cidr,source,added) VALUES(?,?,?,?)`, asn, cidr, source, now())
 	if err != nil {
@@ -185,7 +191,7 @@ func (s *Store) DelPrefix(asn int, cidr string) (bool, error) {
 	return n > 0, nil
 }
 
-// ---------- opciones ----------
+// ---------- options ----------
 
 func (s *Store) Setting(scope, key string) (string, bool) {
 	var v string
@@ -217,7 +223,7 @@ func (s *Store) SetKV(key, value string) error {
 	return err
 }
 
-// ---------- escaneos ----------
+// ---------- scans ----------
 
 type Run struct {
 	ID       int64
@@ -261,7 +267,7 @@ func (s *Store) CreateRun(asn int, trigger string, params any, total int64) (int
 func (s *Store) GetRun(id int64) (Run, error) {
 	r, err := scanRun(s.DB.QueryRow(`SELECT `+runCols+` FROM runs WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return r, fmt.Errorf("no existe el escaneo #%d", id)
+		return r, fmt.Errorf("scan #%d does not exist", id)
 	}
 	return r, err
 }
@@ -294,7 +300,7 @@ func (s *Store) RunsByStatus(status string) ([]Run, error) {
 	return s.queryRuns(`WHERE status=? ORDER BY id`, status)
 }
 
-// ActiveRun devuelve el escaneo en cola o en curso de un AS, si lo hay.
+// ActiveRun returns the queued or running scan of an AS, if any.
 func (s *Store) ActiveRun(asn int) (Run, bool) {
 	rs, err := s.queryRuns(`WHERE asn=? AND status IN ('queued','running') ORDER BY id LIMIT 1`, asn)
 	if err != nil || len(rs) == 0 {
@@ -303,8 +309,8 @@ func (s *Store) ActiveRun(asn int) (Run, bool) {
 	return rs[0], true
 }
 
-// LastDone devuelve el último escaneo terminado de un AS anterior a beforeID
-// (beforeID<=0: el último).
+// LastDone returns the latest finished scan of an AS before beforeID
+// (beforeID<=0: the very last one).
 func (s *Store) LastDone(asn int, beforeID int64) (Run, bool) {
 	q := `WHERE asn=? AND status='done' ORDER BY id DESC LIMIT 1`
 	args := []any{asn}
@@ -348,7 +354,7 @@ func (s *Store) SetRunStats(id int64, stats any) error {
 	return err
 }
 
-// ---------- observaciones ----------
+// ---------- observations ----------
 
 type Obs struct {
 	IP, Probe, State string
@@ -389,7 +395,7 @@ func (s *Store) LoadObs(runID int64) ([]Obs, error) {
 	return out, rows.Err()
 }
 
-// ---------- resultados ----------
+// ---------- results ----------
 
 type Result struct{ IP, Verdict, Reason string }
 
@@ -432,7 +438,7 @@ func (s *Store) Results(runID int64, verdict string) ([]Result, error) {
 	return out, rows.Err()
 }
 
-// FirstSeen devuelve, por IP, el inicio del primer escaneo en que estuvo viva.
+// FirstSeen returns, per IP, the start of the first scan where it was alive.
 func (s *Store) FirstSeen(asn int) (map[string]int64, error) {
 	rows, err := s.DB.Query(`SELECT r.ip, MIN(u.started) FROM results r JOIN runs u ON u.id=r.run_id
 		WHERE u.asn=? AND r.verdict='alive' GROUP BY r.ip`, asn)
@@ -452,7 +458,7 @@ func (s *Store) FirstSeen(asn int) (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-// ---------- programaciones ----------
+// ---------- schedules ----------
 
 type Schedule struct {
 	ID         int64

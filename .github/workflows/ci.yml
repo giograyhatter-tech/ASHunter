@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Resolve modules
+        run: go mod tidy
+
+      - name: gofmt
+        run: |
+          gofmt -d . > gofmt.patch
+          if [ -s gofmt.patch ]; then cat gofmt.patch; echo "::warning::code is not gofmt-formatted"; fi
+
+      - name: Module files must be committed
+        run: git diff --exit-code go.mod go.sum || echo "::warning::go.mod/go.sum differ from 'go mod tidy'"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Build (linux/amd64, linux/arm64)
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/ashunter-amd64 ./cmd/ashunter
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/ashunter-arm64 ./cmd/ashunter
+          /tmp/ashunter-amd64 version
+
+      - name: Upload module files and format patch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tidy
+          path: |
+            go.mod
+            go.sum
+            gofmt.patch

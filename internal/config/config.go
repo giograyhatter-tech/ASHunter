@@ -1,4 +1,4 @@
-// Package config define rutas del sistema y opciones configurables.
+// Package config holds system paths and the tunable options.
 package config
 
 import (
@@ -9,13 +9,14 @@ import (
 	"time"
 )
 
-const Version = "1.0.0"
+// Version is overridden at build time with -ldflags "-X .../config.Version=...".
+var Version = "dev"
 
 type Paths struct {
-	Data string // árbol de resultados
-	DB   string // base de datos SQLite
-	Sock string // socket unix del servicio
-	Log  string // log cuando el servicio se lanza sin systemd
+	Data string // results tree
+	DB   string // SQLite database
+	Sock string // service unix socket
+	Log  string // log file when the service is started without systemd
 }
 
 func env(k, def string) string {
@@ -34,7 +35,7 @@ func DefaultPaths() Paths {
 	}
 }
 
-// Option es una opción ajustable con `set`.
+// Option is a setting adjustable with `set`.
 type Option struct {
 	Key, Default, Desc string
 	Check              func(string) error
@@ -44,7 +45,7 @@ func isInt(min, max int) func(string) error {
 	return func(v string) error {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < min || n > max {
-			return fmt.Errorf("debe ser un entero entre %d y %d", min, max)
+			return fmt.Errorf("must be an integer between %d and %d", min, max)
 		}
 		return nil
 	}
@@ -52,14 +53,14 @@ func isInt(min, max int) func(string) error {
 
 func isDur(v string) error {
 	if _, err := time.ParseDuration(v); err != nil {
-		return fmt.Errorf("duración no válida (ej: 2s, 500ms)")
+		return fmt.Errorf("invalid duration (e.g. 2s, 500ms)")
 	}
 	return nil
 }
 
 func isOnOff(v string) error {
 	if v != "on" && v != "off" {
-		return fmt.Errorf("valores: on | off")
+		return fmt.Errorf("values: on | off")
 	}
 	return nil
 }
@@ -73,39 +74,39 @@ func isPorts(v string) error {
 }
 
 var Options = []Option{
-	{"rate", "2000", "paquetes/s (raw) o conexiones/s (connect)", isInt(1, 1000000)},
-	{"ports", "80,443,22", "puertos TCP sondeados", isPorts},
-	{"ackport", "80", "puerto de la sonda ACK (vacío = sin sonda ACK)", isPorts},
-	{"icmp", "on", "ping ICMP echo (on|off)", isOnOff},
-	{"canary", "auto", "puerto canario anti-firewall: auto | <puerto> | off", func(v string) error {
+	{"rate", "2000", "packets/s (raw) or connections/s (connect)", isInt(1, 1000000)},
+	{"ports", "80,443,22", "TCP ports probed", isPorts},
+	{"ackport", "80", "port for the ACK probe (empty = no ACK probe)", isPorts},
+	{"icmp", "on", "ICMP echo ping (on|off)", isOnOff},
+	{"canary", "auto", "anti-firewall canary port: auto | <port> | off", func(v string) error {
 		if v == "auto" || v == "off" {
 			return nil
 		}
 		return isInt(1, 65535)(v)
 	}},
-	{"retries", "2", "pasadas; las siguientes solo a IPs sin respuesta", isInt(1, 5)},
-	{"wait", "2s", "espera de respuestas tardías (raw)", isDur},
-	{"timeout", "3s", "timeout por conexión (connect/socks)", isDur},
-	{"threads", "200", "conexiones simultáneas (connect/socks)", isInt(1, 5000)},
-	{"egress", "auto", "salida: auto | raw | direct | socks5://host:puerto", func(v string) error {
+	{"retries", "2", "passes; later passes only re-probe silent IPs", isInt(1, 5)},
+	{"wait", "2s", "wait for late replies (raw)", isDur},
+	{"timeout", "3s", "per-connection timeout (connect/socks)", isDur},
+	{"threads", "200", "concurrent connections (connect/socks)", isInt(1, 5000)},
+	{"egress", "auto", "egress: auto | raw | direct | socks5://host:port", func(v string) error {
 		if v == "auto" || v == "raw" || v == "direct" || strings.HasPrefix(v, "socks5://") || strings.HasPrefix(v, "socks5h://") {
 			return nil
 		}
-		return fmt.Errorf("valores: auto | raw | direct | socks5://host:puerto")
+		return fmt.Errorf("values: auto | raw | direct | socks5://host:port")
 	}},
-	{"fw.ratio", "0.95", "fracción de un /24 respondiendo idéntico => firewall", func(v string) error {
+	{"fw.ratio", "0.95", "share of a /24 answering identically => firewall", func(v string) error {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil || f <= 0.5 || f > 1 {
-			return fmt.Errorf("debe estar entre 0.5 y 1")
+			return fmt.Errorf("must be between 0.5 and 1")
 		}
 		return nil
 	}},
-	{"fw.minsample", "64", "IPs asentadas de un /24 antes de decidir", isInt(8, 256)},
-	{"sources", "ripe,radb", "fuentes de prefijos (ripe, radb)", func(v string) error {
+	{"fw.minsample", "64", "settled IPs of a /24 before deciding", isInt(8, 256)},
+	{"sources", "ripe,radb", "prefix sources (ripe, radb)", func(v string) error {
 		for _, s := range strings.Split(v, ",") {
 			s = strings.TrimSpace(s)
 			if s != "ripe" && s != "radb" && s != "" {
-				return fmt.Errorf("fuente desconocida %q (ripe, radb)", s)
+				return fmt.Errorf("unknown source %q (ripe, radb)", s)
 			}
 		}
 		return nil
@@ -121,7 +122,7 @@ func Lookup(key string) (Option, bool) {
 	return Option{}, false
 }
 
-// ParsePorts parsea "80,443,8000-8010".
+// ParsePorts parses "80,443,8000-8010".
 func ParsePorts(v string) ([]uint16, error) {
 	var out []uint16
 	seen := map[uint16]bool{}
@@ -137,7 +138,7 @@ func ParsePorts(v string) ([]uint16, error) {
 		a, err1 := strconv.Atoi(lo)
 		b, err2 := strconv.Atoi(hi)
 		if err1 != nil || err2 != nil || a < 1 || b > 65535 || a > b {
-			return nil, fmt.Errorf("puerto no válido: %q", part)
+			return nil, fmt.Errorf("invalid port: %q", part)
 		}
 		for p := a; p <= b; p++ {
 			if !seen[uint16(p)] {

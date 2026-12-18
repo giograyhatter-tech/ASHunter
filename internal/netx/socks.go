@@ -1,5 +1,5 @@
-// Package netx: cliente SOCKS5 propio (expone el código de respuesta del
-// proxy, que necesitamos para distinguir "rechazado" de "inalcanzable").
+// Package netx: an in-house SOCKS5 client (exposes the proxy reply code,
+// which is needed to tell "refused" from "unreachable").
 package netx
 
 import (
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Códigos de respuesta SOCKS5 (RFC 1928).
+// SOCKS5 reply codes (RFC 1928).
 const (
 	RepOK          = 0x00
 	RepFailure     = 0x01
@@ -25,7 +25,7 @@ const (
 )
 
 type Socks struct {
-	Addr       string // host:puerto del proxy
+	Addr       string // proxy host:port
 	User, Pass string
 	Timeout    time.Duration
 }
@@ -33,7 +33,7 @@ type Socks struct {
 func ParseSocks(raw string) (*Socks, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "socks5" && u.Scheme != "socks5h") || u.Host == "" {
-		return nil, fmt.Errorf("proxy no válido %q (formato socks5://host:puerto)", raw)
+		return nil, fmt.Errorf("invalid proxy %q (format socks5://host:port)", raw)
 	}
 	s := &Socks{Addr: u.Host, Timeout: 10 * time.Second}
 	if u.User != nil {
@@ -48,13 +48,13 @@ func ParseSocks(raw string) (*Socks, error) {
 
 func (s *Socks) String() string { return "socks5://" + s.Addr }
 
-// Connect abre una conexión TCP a host:port a través del proxy. Devuelve el
-// código de respuesta; la conexión solo es válida si rep == RepOK.
+// Connect opens a TCP connection to host:port through the proxy. It returns
+// the reply code; the connection is only valid when rep == RepOK.
 func (s *Socks) Connect(ctx context.Context, host string, port uint16) (net.Conn, byte, error) {
 	d := net.Dialer{Timeout: s.Timeout}
 	c, err := d.DialContext(ctx, "tcp", s.Addr)
 	if err != nil {
-		return nil, 0xff, fmt.Errorf("proxy %s no disponible: %w", s.Addr, err)
+		return nil, 0xff, fmt.Errorf("proxy %s unavailable: %w", s.Addr, err)
 	}
 	dl := time.Now().Add(s.Timeout)
 	if t, ok := ctx.Deadline(); ok && t.Before(dl) {
@@ -83,13 +83,13 @@ func (s *Socks) handshake(c net.Conn, host string, port uint16) (byte, error) {
 		return 0xff, err
 	}
 	if hdr[0] != 0x05 {
-		return 0xff, errors.New("respuesta SOCKS no válida")
+		return 0xff, errors.New("invalid SOCKS reply")
 	}
 	switch hdr[1] {
 	case 0x00:
 	case 0x02:
 		if len(s.User) > 255 || len(s.Pass) > 255 {
-			return 0xff, errors.New("usuario/contraseña SOCKS demasiado largos")
+			return 0xff, errors.New("SOCKS user/password too long")
 		}
 		b := []byte{0x01, byte(len(s.User))}
 		b = append(b, s.User...)
@@ -102,10 +102,10 @@ func (s *Socks) handshake(c net.Conn, host string, port uint16) (byte, error) {
 			return 0xff, err
 		}
 		if hdr[1] != 0x00 {
-			return 0xff, errors.New("autenticación SOCKS rechazada")
+			return 0xff, errors.New("SOCKS authentication rejected")
 		}
 	default:
-		return 0xff, errors.New("el proxy SOCKS no acepta ningún método de autenticación ofrecido")
+		return 0xff, errors.New("the SOCKS proxy accepts none of the offered auth methods")
 	}
 
 	req := []byte{0x05, 0x01, 0x00}
@@ -114,7 +114,7 @@ func (s *Socks) handshake(c net.Conn, host string, port uint16) (byte, error) {
 		req = append(req, ip.To4()...)
 	} else {
 		if len(host) > 255 {
-			return 0xff, errors.New("nombre de host demasiado largo")
+			return 0xff, errors.New("host name too long")
 		}
 		req = append(req, 0x03, byte(len(host)))
 		req = append(req, host...)
@@ -149,7 +149,7 @@ func (s *Socks) handshake(c net.Conn, host string, port uint16) (byte, error) {
 	return rep, nil
 }
 
-// DialContext es compatible con http.Transport y similares.
+// DialContext is compatible with http.Transport and friends.
 func (s *Socks) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, ps, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -164,7 +164,7 @@ func (s *Socks) DialContext(ctx context.Context, network, addr string) (net.Conn
 		return nil, err
 	}
 	if rep != RepOK {
-		return nil, fmt.Errorf("proxy: conexión a %s rechazada (código %d)", addr, rep)
+		return nil, fmt.Errorf("proxy: connection to %s refused (code %d)", addr, rep)
 	}
 	return c, nil
 }

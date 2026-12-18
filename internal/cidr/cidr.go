@@ -1,5 +1,5 @@
-// Package cidr gestiona prefijos IPv4: parseo, árbol anidado (matrioska),
-// espacio de objetivos sin duplicados y permutación determinista.
+// Package cidr handles IPv4 prefixes: parsing, the nested (matryoshka) tree,
+// a duplicate-free target space and a deterministic permutation.
 package cidr
 
 import (
@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// Prefix es un prefijo IPv4 normalizado (bits de host a cero).
+// Prefix is a normalized IPv4 prefix (host bits cleared).
 type Prefix struct {
 	Net  uint32
 	Bits int
@@ -41,7 +41,7 @@ func ParseIP(s string) (uint32, bool) {
 
 func (p Prefix) String() string { return fmt.Sprintf("%s/%d", IPStr(p.Net), p.Bits) }
 
-// Dir es el nombre de carpeta: 203.0.113.0_24
+// Dir is the folder name: 203.0.113.0_24
 func (p Prefix) Dir() string { return fmt.Sprintf("%s_%d", IPStr(p.Net), p.Bits) }
 
 func (p Prefix) First() uint32 { return p.Net }
@@ -50,29 +50,29 @@ func (p Prefix) Size() uint64  { return uint64(1) << (32 - p.Bits) }
 
 func (p Prefix) Contains(ip uint32) bool { return ip&mask(p.Bits) == p.Net }
 
-// Covers indica si p contiene completamente a q.
+// Covers reports whether p fully contains q.
 func (p Prefix) Covers(q Prefix) bool { return p.Bits <= q.Bits && q.Net&mask(p.Bits) == p.Net }
 
-// ParsePrefix acepta "a.b.c.d/n" o "a.b.c.d" (/32). Normaliza bits de host.
+// ParsePrefix accepts "a.b.c.d/n" or "a.b.c.d" (/32) and clears host bits.
 func ParsePrefix(s string) (Prefix, error) {
 	s = strings.TrimSpace(s)
 	if !strings.Contains(s, "/") {
 		ip, ok := ParseIP(s)
 		if !ok {
-			return Prefix{}, fmt.Errorf("IP no válida: %q", s)
+			return Prefix{}, fmt.Errorf("invalid IP: %q", s)
 		}
 		return Prefix{ip, 32}, nil
 	}
 	pp, err := netip.ParsePrefix(s)
 	if err != nil || !pp.Addr().Is4() {
-		return Prefix{}, fmt.Errorf("prefijo IPv4 no válido: %q", s)
+		return Prefix{}, fmt.Errorf("invalid IPv4 prefix: %q", s)
 	}
 	pp = pp.Masked()
 	b := pp.Addr().As4()
 	return Prefix{binary.BigEndian.Uint32(b[:]), pp.Bits()}, nil
 }
 
-// RangeToPrefixes convierte un rango a-b en el mínimo conjunto de CIDRs.
+// RangeToPrefixes turns an a-b range into the minimal set of CIDRs.
 func RangeToPrefixes(a, b uint32) []Prefix {
 	var out []Prefix
 	if a > b {
@@ -98,8 +98,8 @@ func RangeToPrefixes(a, b uint32) []Prefix {
 
 var tokRe = regexp.MustCompile(`\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?:/\d{1,2}|\s*-\s*\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})?`)
 
-// Extract saca todos los prefijos IPv4 de un texto libre (CIDR, IP suelta o
-// rango a-b). Tolera texto pegado de webs, CSV, etc.
+// Extract pulls every IPv4 prefix out of free text (CIDR, single IP or
+// a-b range). Tolerates text pasted from web pages, CSV, etc.
 func Extract(text string) (ps []Prefix, bad []string) {
 	for _, m := range tokRe.FindAllString(text, -1) {
 		if i := strings.Index(m, "-"); i > 0 {
@@ -122,7 +122,7 @@ func Extract(text string) (ps []Prefix, bad []string) {
 	return
 }
 
-// Sort ordena por red ascendente y, a igual red, el más general primero.
+// Sort orders by network and, for equal networks, the broadest first.
 func Sort(ps []Prefix) {
 	sort.Slice(ps, func(i, j int) bool {
 		if ps[i].Net != ps[j].Net {
@@ -132,7 +132,7 @@ func Sort(ps []Prefix) {
 	})
 }
 
-// Dedup ordena y elimina duplicados exactos.
+// Dedup sorts and removes exact duplicates.
 func Dedup(ps []Prefix) []Prefix {
 	cp := append([]Prefix(nil), ps...)
 	Sort(cp)
@@ -146,16 +146,16 @@ func Dedup(ps []Prefix) []Prefix {
 	return out
 }
 
-// Node es un nodo del árbol matrioska: cada prefijo cuelga del menor prefijo
-// que lo contiene.
+// Node is a matryoshka tree node: each prefix hangs from the smallest prefix
+// that contains it.
 type Node struct {
 	P        Prefix
 	Parent   *Node
 	Children []*Node
 }
 
-// Tree construye el bosque de prefijos anidados. Los CIDR solo pueden estar
-// anidados o ser disjuntos, así que una pila sobre la lista ordenada basta.
+// Tree builds the forest of nested prefixes. CIDRs can only be nested or
+// disjoint, so a stack over the sorted list is enough.
 func Tree(ps []Prefix) []*Node {
 	ps = Dedup(ps)
 	var roots []*Node
@@ -177,7 +177,7 @@ func Tree(ps []Prefix) []*Node {
 	return roots
 }
 
-// Walk recorre el árbol en profundidad pasando la ruta relativa de carpetas.
+// Walk visits the tree depth-first, passing the relative folder path.
 func Walk(nodes []*Node, fn func(n *Node, path []string)) {
 	var rec func(ns []*Node, path []string)
 	rec = func(ns []*Node, path []string) {
@@ -190,7 +190,7 @@ func Walk(nodes []*Node, fn func(n *Node, path []string)) {
 	rec(nodes, nil)
 }
 
-// Roots devuelve solo los prefijos raíz (no contenidos en otro).
+// Roots returns only top-level prefixes (not contained in another).
 func Roots(ps []Prefix) []Prefix {
 	var out []Prefix
 	for _, n := range Tree(ps) {
@@ -199,7 +199,7 @@ func Roots(ps []Prefix) []Prefix {
 	return out
 }
 
-// Space es el conjunto de IPs a sondear (unión de raíces, cada IP una vez).
+// Space is the set of IPs to probe (union of roots, every IP once).
 type Space struct {
 	Roots []Prefix
 	offs  []uint64
@@ -215,7 +215,7 @@ func NewSpace(ps []Prefix) *Space {
 	return s
 }
 
-// At devuelve la IP en la posición i (0..N-1).
+// At returns the IP at position i (0..N-1).
 func (s *Space) At(i uint64) uint32 {
 	k := sort.Search(len(s.offs), func(j int) bool { return s.offs[j] > i }) - 1
 	return s.Roots[k].Net + uint32(i-s.offs[k])
@@ -226,7 +226,7 @@ func (s *Space) Contains(ip uint32) bool {
 	return k >= 0 && s.Roots[k].Contains(ip)
 }
 
-// Blocks devuelve cuántas IPs objetivo hay en cada /24 (clave ip>>8).
+// Blocks returns how many target IPs fall in each /24 (key ip>>8).
 func (s *Space) Blocks() map[uint32]int {
 	m := map[uint32]int{}
 	for _, r := range s.Roots {
@@ -242,8 +242,8 @@ func (s *Space) Blocks() map[uint32]int {
 	return m
 }
 
-// Perm es una permutación afín determinista de [0,N): i -> (A*i+B) mod N.
-// Reparte la carga entre bloques y permite reanudar guardando solo el índice.
+// Perm is a deterministic affine permutation of [0,N): i -> (A*i+B) mod N.
+// It spreads load across blocks and allows resuming by storing just an index.
 type Perm struct {
 	N, A, B uint64
 }
@@ -281,13 +281,13 @@ func (p Perm) At(i uint64) uint64 {
 	return (p.A*i + p.B) % p.N
 }
 
-// ParseASN acepta "AS12345", "as12345" o "12345".
+// ParseASN accepts "AS12345", "as12345" or "12345".
 func ParseASN(s string) (int, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	s = strings.TrimPrefix(s, "AS")
 	n, err := strconv.Atoi(s)
 	if err != nil || n <= 0 || n > 4294967295 {
-		return 0, fmt.Errorf("ASN no válido: %q", s)
+		return 0, fmt.Errorf("invalid ASN: %q", s)
 	}
 	return n, nil
 }

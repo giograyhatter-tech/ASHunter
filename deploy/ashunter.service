@@ -1,0 +1,20 @@
+[Unit]
+Description=ASHunter - AS infrastructure hunter
+Documentation=https://github.com/giograyhatter-tech/ASHunter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ashunter daemon
+Restart=always
+RestartSec=5
+# Gives the running scan time to save its checkpoint.
+TimeoutStopSec=30
+RuntimeDirectory=ashunter
+RuntimeDirectoryMode=0750
+StateDirectory=ashunter
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
