@@ -55,6 +55,9 @@ install_source() {
   local ref="main"
   [ "$VERSION" = "latest" ] || ref="$VERSION"
   info "building from source (${ref})"
+  # Own Go caches in the temp dir: works without HOME (agents, cron, CI) and
+  # leaves nothing behind in root's home. -modcacherw lets the trap remove it.
+  export GOPATH="$TMP/gopath" GOCACHE="$TMP/gocache" GOFLAGS=-modcacherw
   fetch "https://github.com/${REPO}/archive/${ref}.tar.gz" "$TMP/src.tar.gz"
   tar -C "$TMP" -xzf "$TMP/src.tar.gz"
   local dir
