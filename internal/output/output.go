@@ -183,16 +183,16 @@ type scanMeta struct {
 }
 
 type prefixMeta struct {
-	Prefix   string              `json:"prefix"`
-	ASN      string              `json:"asn"`
-	Parent   string              `json:"parent,omitempty"`
-	Children []string            `json:"children,omitempty"`
-	Scan     scanMeta            `json:"scan"`
-	TotalIPs uint64              `json:"total_ips"`
-	Alive    int                 `json:"alive"`
-	Filtered int                 `json:"filtered"`
-	Hosts    byIP[hostMeta]      `json:"hosts"`
-	FWHosts  byIP[string]        `json:"filtered_hosts,omitempty"`
+	Prefix   string         `json:"prefix"`
+	ASN      string         `json:"asn"`
+	Parent   string         `json:"parent,omitempty"`
+	Children []string       `json:"children,omitempty"`
+	Scan     scanMeta       `json:"scan"`
+	TotalIPs uint64         `json:"total_ips"`
+	Alive    int            `json:"alive"`
+	Filtered int            `json:"filtered"`
+	Hosts    byIP[hostMeta] `json:"hosts"`
+	FWHosts  byIP[string]   `json:"filtered_hosts,omitempty"`
 }
 
 func ts(t time.Time) string {
