@@ -22,8 +22,8 @@ All notable changes to this project are documented here. The format follows
   refuse anything else; `OFFLINE` and `UNKNOWN` refuse to scan. Never falls
   back to a direct link.
 - Transparent probe engine for `TOR_TRANSPARENT`: TCP through the gateway, a
-  port counts only when the far end sends data or closes the connection; no
-  ICMP, UDP or raw packets.
+  port counts only when the far end sends data (a close without data proves
+  nothing through Tor); no ICMP, UDP or raw packets.
 - The egress is re-checked during a scan (`egress.check`); if it changes or
   disappears the scan is aborted, recent observations are discarded and it can
   be resumed. `scan resume #id -f` accepts a different egress.

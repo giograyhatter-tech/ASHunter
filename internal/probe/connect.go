@@ -195,10 +195,12 @@ func (e *connectEngine) Close() {
 // service answers is sent (an HTTP HEAD, or a TLS ClientHello on TLS ports;
 // services that speak first, like SSH, answer anyway) and:
 //
-//	data before the timeout     -> "open"   (the host exists)
-//	closed with no data         -> "closed" (usually the target refused; weak,
-//	                                         judged by the /24 heuristics)
-//	nothing before the timeout  -> no evidence
+//	data before the timeout  -> "open" (the host exists)
+//	anything else            -> no evidence
+//
+// A close with no data proves nothing here: Tor closes streams it could not
+// open (exit timeouts, circuit failures) the same way, even to TEST-NET
+// addresses, so a refused port cannot be told from a missing host.
 func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
 	t0 := time.Now()
 	d := net.Dialer{Timeout: 5 * time.Second}
@@ -214,13 +216,10 @@ func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint
 		return "", 0
 	}
 	var b [1]byte
-	n, err := c.Read(b[:])
+	n, _ := c.Read(b[:])
 	rtt := time.Since(t0)
-	switch {
-	case n > 0:
+	if n > 0 {
 		return "open", rtt
-	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
-		return "closed", rtt
 	}
 	return "", 0
 }
