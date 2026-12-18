@@ -344,15 +344,24 @@ func (s *session) cmdEgress() {
 	s.pf("Detecting egress...")
 	eg, err := s.d.mgr.Egress(s.ctx, s.d.opt(s.asn, "egress"), true)
 	if err != nil {
+		if eg.Mode != "" {
+			s.pf("Mode     %s", eg.Mode)
+		}
 		s.ef("%v", err)
 		return
 	}
 	// Detection already went through the very path scans will use, so what
 	// is printed here is what the next scan gets.
-	engine := "raw (full mode: ICMP + SYN + ACK + canary)"
-	if eg.Reduced() {
+	var engine string
+	switch eg.Engine {
+	case "raw":
+		engine = "raw (full mode: ICMP + SYN + ACK + canary)"
+	case "transparent":
+		engine = "transparent (TCP only, through the gateway: a port counts when the far end sends data; no ICMP, UDP or raw packets)"
+	default:
 		engine = "connect (reduced mode: TCP connect to the ports, canary when one answers; no ICMP/ACK)"
 	}
+	s.pf("Mode     %s", eg.Mode)
 	s.pf("Egress   %s", eg)
 	if eg.Detail != "" {
 		s.pf("         %s", eg.Detail)

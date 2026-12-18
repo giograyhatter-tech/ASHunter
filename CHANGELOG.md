@@ -12,16 +12,23 @@ All notable changes to this project are documented here. The format follows
   suggested command in for editing. If nmap dies, the hosts it finished are
   kept and `nmap resume` runs the same command on the pending IPs; all parts
   are merged into one valid `nmap.xml` for `db_import`. Stopped if the egress
-  changes. Through a proxy it uses proxychains4 with its own config.
-- Egress detection that tells apart a direct link, Tor or any SOCKS5 proxy,
-  transparent interception (e.g. a Tor gateway VM) and no connectivity. The
-  SOCKS5 port is also looked for on the default gateway. `egress tor` and
-  `egress direct` refuse anything else. Never falls back to a direct link.
+  changes. The suggested command follows the egress mode: plain nmap on a
+  direct link and through a transparent Tor gateway; proxychains4 with its
+  own config only for an explicit SOCKS5 proxy.
+- Five egress modes: `DIRECT`, `TOR_TRANSPARENT` (a gateway intercepts TCP
+  and sends it to Tor), `SOCKS5_EXPLICIT` (only when `egress socks5://...` is
+  set), `OFFLINE` and `UNKNOWN`. Detection looks at the route as it is and
+  never picks up a SOCKS5 port on its own. `egress tor` and `egress direct`
+  refuse anything else; `OFFLINE` and `UNKNOWN` refuse to scan. Never falls
+  back to a direct link.
+- Transparent probe engine for `TOR_TRANSPARENT`: TCP through the gateway, a
+  port counts only when the far end sends data or closes the connection; no
+  ICMP, UDP or raw packets.
 - The egress is re-checked during a scan (`egress.check`); if it changes or
   disappears the scan is aborted, recent observations are discarded and it can
   be resumed. `scan resume #id -f` accepts a different egress.
-- Separate limits for scans through a proxy: `proxy.rate`, `proxy.threads`,
-  `proxy.timeout`.
+- Separate limits for scans through Tor or a SOCKS5 proxy: `proxy.rate`,
+  `proxy.threads`, `proxy.timeout`.
 
 ### Removed
 - `nmap.xml` and the OS guess, RTT, TTL and TCP fingerprint fields of

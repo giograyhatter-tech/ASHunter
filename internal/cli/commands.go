@@ -20,7 +20,7 @@ var Commands = []Cmd{
 	{"status", nil, "status", "Service state, network egress, running scan and last result", "Core"},
 	{"use", nil, "use <ASN>", "Select an AS as the working context (like 'use' in msfconsole)", "Core"},
 	{"back", nil, "back", "Leave the AS context", "Core"},
-	{"egress", nil, "egress", "Detect the egress (direct / Tor / SOCKS5 / intercepted / none) and show what scans will use", "Core"},
+	{"egress", nil, "egress", "Detect the egress mode (DIRECT / TOR_TRANSPARENT / SOCKS5_EXPLICIT / OFFLINE / UNKNOWN) and show what scans will use", "Core"},
 	{"version", nil, "version", "Show version", "Core"},
 	{"exit", nil, "exit", "Leave the console (the service keeps running)", "Core"},
 

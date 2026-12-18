@@ -1,9 +1,12 @@
 package probe
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"syscall"
@@ -17,14 +20,15 @@ import (
 // "open" (connects) and "closed" (RST / proxy reports refused) both prove the IP
 // exists. No ICMP, no TTL; the RTT includes the proxy if there is one.
 type connectEngine struct {
-	plan  Plan
-	socks *netx.Socks
-	pace  *pacer
-	jobs  chan job
-	out   chan Obs
-	wg    sync.WaitGroup
-	once  sync.Once
-	stop  chan struct{}
+	plan        Plan
+	socks       *netx.Socks
+	transparent bool // TOR_TRANSPARENT: the gateway completes every handshake
+	pace        *pacer
+	jobs        chan job
+	out         chan Obs
+	wg          sync.WaitGroup
+	once        sync.Once
+	stop        chan struct{}
 }
 
 type job struct {
@@ -32,7 +36,7 @@ type job struct {
 	ip  uint32
 }
 
-func newConnect(plan Plan, socks *netx.Socks) *connectEngine {
+func newConnect(plan Plan, socks *netx.Socks, transparent bool) *connectEngine {
 	if plan.Threads <= 0 {
 		plan.Threads = 100
 	}
@@ -40,12 +44,13 @@ func newConnect(plan Plan, socks *netx.Socks) *connectEngine {
 		plan.Timeout = 3 * time.Second
 	}
 	e := &connectEngine{
-		plan:  plan,
-		socks: socks,
-		pace:  newPacer(plan.Rate),
-		jobs:  make(chan job, plan.Threads),
-		out:   make(chan Obs, 4096),
-		stop:  make(chan struct{}),
+		plan:        plan,
+		socks:       socks,
+		transparent: transparent,
+		pace:        newPacer(plan.Rate),
+		jobs:        make(chan job, plan.Threads),
+		out:         make(chan Obs, 4096),
+		stop:        make(chan struct{}),
 	}
 	if socks != nil {
 		cp := *socks
@@ -62,6 +67,9 @@ func newConnect(plan Plan, socks *netx.Socks) *connectEngine {
 }
 
 func (e *connectEngine) Name() string {
+	if e.transparent {
+		return "transparent (through the gateway)"
+	}
 	if e.socks != nil {
 		return "connect via " + e.socks.String()
 	}
@@ -145,6 +153,9 @@ func (e *connectEngine) worker() {
 
 func (e *connectEngine) try(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
 	t0 := time.Now()
+	if e.transparent {
+		return e.tryTransparent(ctx, ip, port)
+	}
 	if e.socks != nil {
 		c, rep, err := e.socks.Connect(ctx, cidr.IPStr(ip), port)
 		rtt := time.Since(t0)
@@ -177,3 +188,68 @@ func (e *connectEngine) Close() {
 	e.once.Do(func() { close(e.stop) })
 	e.wg.Wait()
 }
+
+// tryTransparent probes one port through a transparent gateway (Tor
+// TransPort). The gateway completes the TCP handshake itself, so connecting
+// proves nothing; only bytes from the far end do. So a small request the
+// service answers is sent (an HTTP HEAD, or a TLS ClientHello on TLS ports;
+// services that speak first, like SSH, answer anyway) and:
+//
+//	data before the timeout     -> "open"   (the host exists)
+//	closed with no data         -> "closed" (usually the target refused; weak,
+//	                                         judged by the /24 heuristics)
+//	nothing before the timeout  -> no evidence
+func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
+	t0 := time.Now()
+	d := net.Dialer{Timeout: 5 * time.Second}
+	c, err := d.DialContext(ctx, "tcp4", fmt.Sprintf("%s:%d", cidr.IPStr(ip), port))
+	if err != nil {
+		return "", 0 // the gateway itself refused: no information about the target
+	}
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()) })
+	defer stop()
+	c.SetDeadline(t0.Add(e.plan.Timeout))
+	if _, err := c.Write(appProbe(port)); err != nil {
+		return "", 0
+	}
+	var b [1]byte
+	n, err := c.Read(b[:])
+	rtt := time.Since(t0)
+	switch {
+	case n > 0:
+		return "open", rtt
+	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
+		return "closed", rtt
+	}
+	return "", 0
+}
+
+var tlsPorts = map[uint16]bool{443: true, 465: true, 636: true, 853: true, 993: true, 995: true, 8443: true, 9443: true}
+
+// appProbe returns the first bytes sent to a port in transparent mode.
+func appProbe(port uint16) []byte {
+	if tlsPorts[port] {
+		return tlsHello()
+	}
+	return []byte("HEAD / HTTP/1.0\r\n\r\n")
+}
+
+// tlsHello is a TLS ClientHello, captured once from crypto/tls.
+var tlsHello = sync.OnceValue(func() []byte {
+	var cc captureConn
+	tls.Client(&cc, &tls.Config{InsecureSkipVerify: true, ServerName: "localhost"}).Handshake()
+	return cc.buf.Bytes()
+})
+
+// captureConn records what is written to it and reads nothing.
+type captureConn struct{ buf bytes.Buffer }
+
+func (c *captureConn) Read([]byte) (int, error)         { return 0, io.EOF }
+func (c *captureConn) Write(p []byte) (int, error)      { return c.buf.Write(p) }
+func (c *captureConn) Close() error                     { return nil }
+func (c *captureConn) LocalAddr() net.Addr              { return &net.TCPAddr{} }
+func (c *captureConn) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
+func (c *captureConn) SetDeadline(time.Time) error      { return nil }
+func (c *captureConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *captureConn) SetWriteDeadline(time.Time) error { return nil }

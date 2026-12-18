@@ -231,7 +231,7 @@ func (s *session) nmapPlan(args []string) {
 		return
 	}
 	s.sendPlan(NmapPlan{Scope: scope, Dir: dir, Targets: filepath.Join(dir, at.Input), Count: len(ips), Part: 1,
-		Egress: eg.String(), Proxy: proxy, Command: suggestNmap(dir, proxy, at)})
+		Egress: eg.String(), Proxy: proxy, Note: nmapNote(eg), Command: suggestNmap(dir, proxy, eg, at)})
 }
 
 func (s *session) nmapPlanResume(args []string) {
@@ -298,7 +298,7 @@ func (s *session) nmapPlanResume(args []string) {
 		return
 	}
 	plan := NmapPlan{Scope: st.Scope, Dir: dir, Targets: filepath.Join(dir, at.Input), Count: len(pending), Part: part,
-		Egress: eg.String(), Proxy: proxy, Command: suggestNmap(dir, proxy, at)}
+		Egress: eg.String(), Proxy: proxy, Note: nmapNote(eg), Command: suggestNmap(dir, proxy, eg, at)}
 	if prev != nil {
 		// Same command as last time, on the pending IPs and into a new part.
 		oldIn, oldOut := shq(filepath.Join(dir, prev.Input)), shq(filepath.Join(dir, prev.Output))
@@ -819,26 +819,41 @@ func nmapStatus(dir string, st *nmapState) NmapStatus {
 
 // ---------------- helpers ----------------
 
-// suggestNmap is the default command of an attempt. Through a SOCKS5 proxy
-// nmap needs proxychains and a connect scan.
-func suggestNmap(dir, proxy string, a nmapAttempt) string {
+// suggestNmap is the default command of an attempt. nmap goes out the same
+// way the probe does: plain on a direct route, plain with a connect scan
+// through a transparent gateway (the gateway does the routing, nothing to
+// configure), and through proxychains only for an explicit SOCKS5 proxy.
+func suggestNmap(dir, proxy string, eg probe.Egress, a nmapAttempt) string {
 	var cmd []string
-	if proxy != "" {
+	switch {
+	case eg.Mode == probe.ModeTorTransparent:
+		// Connect scan only (no ICMP/UDP/raw through the gateway); few ports
+		// and one host per group for the same reasons as through a proxy.
+		cmd = []string{"nmap", "-sT", "-sV", "-Pn", "-n", "--top-ports", "100", "--max-hostgroup", "1"}
+	case proxy != "":
 		// proxychains makes nmap connect one port at a time: one host per
 		// group costs no speed and gets every host saved as soon as it is
 		// done; the 1000 default ports would take days through Tor.
 		cmd = []string{"proxychains4", "-q", "-f", shq(proxy), "nmap", "-sT", "-sV", "-Pn", "-n", "--top-ports", "100", "--max-hostgroup", "1"}
-	} else {
+	default:
 		cmd = []string{"nmap", "-sV", "-Pn", "-n"}
 	}
 	cmd = append(cmd, "-iL", shq(filepath.Join(dir, a.Input)), "-oA", shq(filepath.Join(dir, a.Output)))
 	return strings.Join(cmd, " ")
 }
 
-// proxyConf writes a private proxychains config for the detected SOCKS5
-// proxy (the system one is never touched). Empty when there is no proxy.
+// nmapNote warns about what nmap can and cannot see through the egress.
+func nmapNote(eg probe.Egress) string {
+	if eg.Mode == probe.ModeTorTransparent {
+		return "through the transparent gateway every TCP connect succeeds, so nmap lists ports as open that are not: trust only the services -sV identifies; ICMP and UDP do not leave in this mode"
+	}
+	return ""
+}
+
+// proxyConf writes a private proxychains config for an explicit SOCKS5 proxy
+// (the system one is never touched). Empty in every other mode.
 func proxyConf(dir string, eg probe.Egress) (string, error) {
-	if eg.Socks == nil {
+	if eg.Mode != probe.ModeSocks || eg.Socks == nil {
 		return "", nil
 	}
 	host, port, err := net.SplitHostPort(eg.Socks.Addr)

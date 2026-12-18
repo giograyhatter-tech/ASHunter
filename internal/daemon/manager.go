@@ -336,8 +336,9 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	if eg.Reduced() {
 		plan.ICMP, plan.AckPort = false, 0
 	}
-	if eg.Socks != nil {
-		// Respect Tor/proxy limits: fewer streams, slower, longer timeouts.
+	if eg.Mode != probe.ModeDirect {
+		// Through Tor (transparent gateway) or a SOCKS5 proxy: respect its
+		// limits, fewer connections, slower, longer timeouts.
 		plan.Rate, plan.Threads = p.ProxyRate, p.ProxyThreads
 		if d, err := time.ParseDuration(p.ProxyTimeout); err == nil {
 			plan.Timeout = d

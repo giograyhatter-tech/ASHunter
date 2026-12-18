@@ -86,8 +86,8 @@ var Options = []Option{
 	}},
 	{"retries", "2", "passes; later passes only re-probe silent IPs", isInt(1, 5)},
 	{"wait", "2s", "wait for late replies (raw)", isDur},
-	{"timeout", "3s", "per-connection timeout (connect/socks)", isDur},
-	{"threads", "200", "concurrent connections (connect/socks)", isInt(1, 5000)},
+	{"timeout", "3s", "per-connection timeout (direct connect)", isDur},
+	{"threads", "200", "concurrent connections (direct connect)", isInt(1, 5000)},
 	{"egress", "auto", "egress policy: auto | direct | tor | socks5://host:port (never falls back to direct)", func(v string) error {
 		if v == "auto" || v == "direct" || v == "tor" || strings.HasPrefix(v, "socks5://") || strings.HasPrefix(v, "socks5h://") {
 			return nil
@@ -101,9 +101,9 @@ var Options = []Option{
 		}
 		return nil
 	}},
-	{"proxy.rate", "25", "connections/s through SOCKS5/Tor", isInt(1, 10000)},
-	{"proxy.threads", "64", "concurrent connections through SOCKS5/Tor", isInt(1, 1000)},
-	{"proxy.timeout", "10s", "per-connection timeout through SOCKS5/Tor", isDur},
+	{"proxy.rate", "25", "connections/s through Tor or a SOCKS5 proxy", isInt(1, 10000)},
+	{"proxy.threads", "64", "concurrent connections through Tor or a SOCKS5 proxy", isInt(1, 1000)},
+	{"proxy.timeout", "15s", "per-connection timeout through Tor or a SOCKS5 proxy", isDur},
 	{"fw.ratio", "0.95", "share of a /24 answering identically => firewall", func(v string) error {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil || f <= 0.5 || f > 1 {

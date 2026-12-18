@@ -77,16 +77,25 @@ type Engine interface {
 	Close()
 }
 
+// Egress modes. ASHunter never changes the network: it only observes which
+// of these the machine is in and probes accordingly.
+const (
+	ModeDirect         = "DIRECT"          // conventional route, nothing intercepts TCP
+	ModeTorTransparent = "TOR_TRANSPARENT" // TCP intercepted and sent to Tor by a gateway
+	ModeSocks          = "SOCKS5_EXPLICIT" // a SOCKS5 proxy the user configured (egress socks5://...)
+	ModeOffline        = "OFFLINE"         // no connectivity
+	ModeUnknown        = "UNKNOWN"         // the path cannot be classified safely
+)
+
 // Egress describes where traffic leaves from and which engine probes it.
 type Egress struct {
-	Mode        string      // direct | tor-socks | socks
-	Engine      string      // raw | connect
-	Socks       *netx.Socks // set for tor-socks and socks
-	IsTor       bool
-	ExitIP      string
-	Transparent bool // the default route intercepts TCP (Tor gateway, transparent proxy)
-	Detail      string
-	At          time.Time
+	Mode   string      // one of the Mode* constants
+	Engine string      // raw | connect | transparent
+	Socks  *netx.Socks // only in SOCKS5_EXPLICIT
+	IsTor  bool
+	ExitIP string
+	Detail string
+	At     time.Time
 }
 
 func (e Egress) String() string {
@@ -109,24 +118,23 @@ func (e Egress) Key() string {
 	return k
 }
 
-// Reduced reports reduced mode (TCP connect: no ICMP, no TTL, no ACK).
+// Reduced reports reduced mode (TCP only: no ICMP, no TTL, no ACK).
 func (e Egress) Reduced() bool { return e.Engine != "raw" }
 
-// New builds the engine that matches the detected egress.
+// New builds the engine that matches the detected egress. Each mode only
+// gets the engine its protocols allow; nothing ever falls back to direct.
 func New(eg Egress, plan Plan, space *cidr.Space) (Engine, error) {
-	switch eg.Engine {
-	case "raw":
-		if eg.Socks != nil || eg.Mode != "direct" {
-			return nil, fmt.Errorf("refusing raw probes on a %s egress", eg.Mode)
-		}
+	switch {
+	case eg.Mode == ModeDirect && eg.Engine == "raw":
 		return newRaw(plan, space)
-	case "connect":
-		if eg.Mode != "direct" && eg.Socks == nil {
-			return nil, fmt.Errorf("egress %s has no proxy: refusing a direct connection", eg.Mode)
-		}
-		return newConnect(plan, eg.Socks), nil
+	case eg.Mode == ModeDirect && eg.Engine == "connect":
+		return newConnect(plan, nil, false), nil
+	case eg.Mode == ModeTorTransparent && eg.Engine == "transparent":
+		return newConnect(plan, nil, true), nil
+	case eg.Mode == ModeSocks && eg.Engine == "connect" && eg.Socks != nil:
+		return newConnect(plan, eg.Socks, false), nil
 	}
-	return nil, fmt.Errorf("unknown egress engine %q", eg.Engine)
+	return nil, fmt.Errorf("refusing to probe: egress %s with engine %q", eg.Mode, eg.Engine)
 }
 
 // pacer limits the global rate (packets or connections per second).

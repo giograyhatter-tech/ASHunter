@@ -1,14 +1,12 @@
 package probe
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -19,14 +17,14 @@ import (
 
 // Egress policies (the `egress` option):
 //
-//	auto          detect: direct network -> raw; Tor or a transparent proxy on the
-//	              default route -> SOCKS5 (env, proxychains, default gateway:9050,
-//	              localhost 9050/9150). Never falls back to a direct connection.
-//	direct        require a direct, non-intercepted route; refuse otherwise.
-//	tor           require Tor through a SOCKS5 port; refuse otherwise.
-//	socks5://h:p  require that proxy; refuse if it does not answer.
+//	auto          use what the machine has: DIRECT or TOR_TRANSPARENT.
+//	direct        only DIRECT.
+//	tor           only TOR_TRANSPARENT.
+//	socks5://h:p  SOCKS5_EXPLICIT through that proxy, and nothing else.
 //
-// Detection never changes interfaces, routes, firewall, DNS or Tor settings.
+// OFFLINE and UNKNOWN always refuse to scan, and nothing ever falls back to a
+// direct connection. No proxy is looked for or used unless it is configured,
+// and detection never changes interfaces, routes, firewall, DNS or Tor.
 
 // Addresses that must never accept a TCP connection (RFC 5737 TEST-NET).
 // If a handshake with them completes, something on the path intercepts TCP.
@@ -35,120 +33,114 @@ var interceptTargets = []string{"192.0.2.1:443", "198.51.100.1:80"}
 // Highly available anycast hosts used for reachability and raw self-tests.
 var testHosts = []uint32{0x01010101, 0x08080808, 0x09090909}
 
-// DetectEgress classifies the egress path and returns the one scans will use.
+// DetectEgress classifies the egress and returns the one scans will use, or
+// an error saying why scanning is refused.
 func DetectEgress(ctx context.Context, setting string) (Egress, error) {
 	now := time.Now()
+	if strings.HasPrefix(setting, "socks5") {
+		s, err := netx.ParseSocks(setting)
+		if err != nil {
+			return Egress{Mode: ModeUnknown, At: now}, err
+		}
+		return explicitSocks(ctx, s, now)
+	}
 	policy := setting
 	if policy == "raw" {
 		policy = "direct"
 	}
-	var explicit *netx.Socks
-	if strings.HasPrefix(setting, "socks5") {
-		s, err := netx.ParseSocks(setting)
-		if err != nil {
-			return Egress{}, err
-		}
-		explicit, policy = s, "socks"
-	}
 	switch policy {
-	case "auto", "direct", "tor", "socks":
+	case "auto", "direct", "tor":
 	default:
-		return Egress{}, fmt.Errorf("unknown egress policy %q (auto | direct | tor | socks5://host:port)", setting)
+		return Egress{Mode: ModeUnknown, At: now}, fmt.Errorf("unknown egress policy %q (auto | direct | tor | socks5://host:port)", setting)
 	}
-
-	// 1. Explicit proxy: verify it and classify it. Nothing goes direct.
-	if explicit != nil {
-		return viaSocks(ctx, explicit, "configured proxy", now)
-	}
-
-	// 2. Look at the default route: is TCP intercepted? does it exit through Tor?
-	intercepted := interceptTest(ctx)
-	isTor, exitIP, torErr := TorInfo(ctx, Egress{})
-	if intercepted || isTor {
-		what := "a transparent proxy"
-		if isTor {
-			what = "Tor"
-		}
-		if policy == "direct" {
-			return Egress{}, fmt.Errorf("egress=direct but the default route goes through %s: refusing to scan", what)
-		}
-		var tried []string
-		for _, c := range socksCandidates() {
-			s, err := netx.ParseSocks(c.url)
-			if err != nil {
-				continue
-			}
-			tried = append(tried, s.Addr)
-			eg, err := viaSocks(ctx, s, "default route goes through "+what+"; SOCKS5 found in "+c.from, now)
-			if err != nil {
-				continue
-			}
-			if policy == "tor" && !eg.IsTor {
-				continue
-			}
-			eg.Transparent = true
-			return eg, nil
-		}
-		return Egress{}, fmt.Errorf("the default route goes through %s, which cannot be used for probing, and no usable SOCKS5 port was found (tried %s). Set it explicitly, e.g.: setg egress socks5://<gateway>:9050",
-			what, strings.Join(tried, ", "))
-	}
-
-	// 3. Plain route, not intercepted.
-	if policy == "tor" {
-		ip := exitIP
-		if ip == "" {
-			ip = "unknown"
-		}
-		return Egress{}, fmt.Errorf("egress=tor but the default route is not Tor (exit IP %s): refusing to scan", ip)
-	}
-	if torErr != nil && !tcpReachable(ctx) {
-		return Egress{}, errors.New("no connectivity: refusing to scan")
-	}
-	eg := Egress{Mode: "direct", ExitIP: exitIP, At: now}
+	eg := classify(ctx)
+	eg.At = now
 	switch {
-	case RawAvailable() && rawSelfTest(ctx):
-		eg.Engine, eg.Detail = "raw", "direct route, ICMP/SYN answered"
-	case tcpReachable(ctx):
-		eg.Engine, eg.Detail = "connect", "direct route, raw probes unavailable (not root or ICMP/SYN filtered)"
-	default:
-		return Egress{}, errors.New("no connectivity: refusing to scan")
+	case eg.Mode == ModeOffline:
+		return eg, fmt.Errorf("%s: %s: refusing to scan", eg.Mode, eg.Detail)
+	case eg.Mode == ModeUnknown:
+		return eg, fmt.Errorf("%s egress: %s: refusing to scan", eg.Mode, eg.Detail)
+	case policy == "direct" && eg.Mode != ModeDirect:
+		return eg, fmt.Errorf("egress=direct but the machine is in %s: refusing to scan", eg.Mode)
+	case policy == "tor" && eg.Mode != ModeTorTransparent:
+		return eg, fmt.Errorf("egress=tor but the machine is in %s (exit %s): refusing to scan", eg.Mode, orUnknown(eg.ExitIP))
 	}
 	return eg, nil
 }
 
-// viaSocks verifies a proxy with a real CONNECT and asks check.torproject.org
-// through it, so the reported exit is the one scans will actually use.
-func viaSocks(ctx context.Context, s *netx.Socks, detail string, now time.Time) (Egress, error) {
-	if err := socksWorks(ctx, s); err != nil {
-		return Egress{}, fmt.Errorf("proxy %s is not answering, refusing to scan (no direct fallback): %w", s.Addr, err)
+// classify looks at the system route as it is, without any proxy.
+func classify(ctx context.Context) Egress {
+	intercepted := interceptTest(ctx)
+	isTor, exitIP, torErr := TorInfo(ctx, Egress{})
+	switch {
+	case intercepted && torErr == nil && isTor:
+		return Egress{Mode: ModeTorTransparent, Engine: "transparent", IsTor: true, ExitIP: exitIP,
+			Detail: "TCP is intercepted on the path and leaves through Tor (transparent gateway)"}
+	case intercepted && torErr != nil:
+		return Egress{Mode: ModeUnknown, Detail: "TCP is intercepted on the path and the exit could not be checked (" + torErr.Error() + ")"}
+	case intercepted:
+		return Egress{Mode: ModeUnknown, ExitIP: exitIP, Detail: "TCP is intercepted on the path but the exit is not Tor"}
+	case torErr == nil && isTor:
+		return Egress{Mode: ModeUnknown, IsTor: true, ExitIP: exitIP, Detail: "the exit is Tor but TCP is not intercepted as a transparent gateway does"}
 	}
-	eg := Egress{Mode: "socks", Engine: "connect", Socks: s, Detail: detail, At: now}
+	if !tcpReachable(ctx) {
+		if torErr == nil {
+			return Egress{Mode: ModeUnknown, ExitIP: exitIP, Detail: "HTTPS works but plain TCP reachability tests fail"}
+		}
+		return Egress{Mode: ModeOffline, Detail: "no TCP connectivity"}
+	}
+	eg := Egress{Mode: ModeDirect, ExitIP: exitIP}
+	if RawAvailable() && rawSelfTest(ctx) {
+		eg.Engine, eg.Detail = "raw", "direct route, ICMP/SYN answered"
+	} else {
+		eg.Engine, eg.Detail = "connect", "direct route, raw probes unavailable (not root or ICMP/SYN filtered)"
+	}
+	return eg
+}
+
+// explicitSocks verifies a configured proxy with a real CONNECT and asks
+// check.torproject.org through it, so the exit shown is the one scans use.
+func explicitSocks(ctx context.Context, s *netx.Socks, now time.Time) (Egress, error) {
+	eg := Egress{Mode: ModeSocks, Engine: "connect", Socks: s, Detail: "proxy configured with egress socks5://", At: now}
+	if err := socksWorks(ctx, s); err != nil {
+		return eg, fmt.Errorf("SOCKS5 proxy %s is not answering: refusing to scan (no direct fallback): %w", s.Addr, err)
+	}
 	if isTor, ip, err := TorInfo(ctx, eg); err == nil {
 		eg.IsTor, eg.ExitIP = isTor, ip
 	}
-	if eg.IsTor {
-		eg.Mode = "tor-socks"
-	}
 	return eg, nil
 }
 
-// Verify is the watchdog check run periodically during a scan. It returns an
-// error if the egress path changed or connectivity was lost.
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}
+
+// Verify is the watchdog check run during scans and nmap runs. It returns an
+// error if the egress changed or connectivity was lost.
 func Verify(ctx context.Context, eg Egress) error {
 	switch eg.Mode {
-	case "direct":
+	case ModeDirect:
 		if interceptTest(ctx) {
-			return errors.New("egress changed: TCP is now intercepted (Tor or a transparent proxy was turned on)")
+			return errors.New("egress changed: TCP is now intercepted (a Tor gateway or transparent proxy was switched on)")
 		}
 		if !tcpReachable(ctx) {
 			return errors.New("connectivity lost on the direct route")
 		}
-	case "socks", "tor-socks":
+	case ModeTorTransparent:
+		// Tor switched off, the gateway gone or the kill switch blocking: in
+		// every case TCP stops being intercepted.
+		if !interceptTest(ctx) {
+			return errors.New("egress changed: TCP is no longer intercepted by the Tor gateway (Tor off, or the kill switch blocking)")
+		}
+	case ModeSocks:
 		if err := eg.Socks.Greet(ctx); err != nil {
-			return fmt.Errorf("proxy %s unreachable: %v", eg.Socks.Addr, err)
+			return fmt.Errorf("SOCKS5 proxy %s unreachable: %v", eg.Socks.Addr, err)
 		}
 	default:
-		return fmt.Errorf("unknown egress mode %q", eg.Mode)
+		return fmt.Errorf("refusing egress mode %s", eg.Mode)
 	}
 	return nil
 }
@@ -184,69 +176,6 @@ func tcpReachable(ctx context.Context) bool {
 		}
 	}
 	return false
-}
-
-type candidate struct{ url, from string }
-
-// socksCandidates lists SOCKS5 endpoints to try. It never assumes Tor runs
-// locally: the default gateway is tried before localhost.
-func socksCandidates() []candidate {
-	var out []candidate
-	seen := map[string]bool{}
-	add := func(u, from string) {
-		if !seen[u] {
-			seen[u] = true
-			out = append(out, candidate{u, from})
-		}
-	}
-	for _, k := range []string{"ASHUNTER_SOCKS", "ALL_PROXY", "all_proxy", "SOCKS_PROXY", "socks_proxy"} {
-		if v := os.Getenv(k); strings.HasPrefix(v, "socks5") {
-			add(v, "$"+k)
-		}
-	}
-	for _, f := range []string{"/etc/proxychains4.conf", "/etc/proxychains.conf"} {
-		if u := proxychainsSocks(f); u != "" {
-			add(u, f)
-		}
-	}
-	if gw, ok := netx.DefaultGateway(); ok {
-		add("socks5://"+net.JoinHostPort(gw, "9050"), "default gateway "+gw)
-	}
-	add("socks5://127.0.0.1:9050", "localhost 9050")
-	add("socks5://127.0.0.1:9150", "localhost 9150")
-	return out
-}
-
-// proxychainsSocks returns the first "socks5 host port [user pass]" in [ProxyList].
-func proxychainsSocks(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	in := false
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			in = strings.EqualFold(line, "[ProxyList]")
-			continue
-		}
-		if !in {
-			continue
-		}
-		fs := strings.Fields(line)
-		if len(fs) >= 3 && fs[0] == "socks5" {
-			if len(fs) >= 5 {
-				return fmt.Sprintf("socks5://%s:%s@%s", fs[3], fs[4], net.JoinHostPort(fs[1], fs[2]))
-			}
-			return "socks5://" + net.JoinHostPort(fs[1], fs[2])
-		}
-	}
-	return ""
 }
 
 func socksWorks(ctx context.Context, s *netx.Socks) error {

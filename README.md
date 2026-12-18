@@ -39,10 +39,10 @@ history of what appeared and disappeared.
   ACK, hand-built raw packets (as root). It only answers "does this IP respond?".
 - **Firewall heuristics** before an IP counts as alive: a random canary port and
   saturated /24 blocks answering with identical TCP signatures.
-- **Egress detection**: tells a direct link from a transparent Tor gateway, a
-  SOCKS5 proxy and no connectivity. Behind a proxy it switches to a reduced
-  TCP-connect probe; it never falls back to a direct connection on its own, and
-  a scan stops if the egress changes or disappears.
+- **Egress detection**: tells apart a direct link, a transparent Tor gateway, a
+  SOCKS5 proxy you configured, no connectivity and an egress it cannot classify.
+  Each mode gets the probe its protocols allow; it never falls back to a direct
+  connection on its own, and a scan stops if the egress changes or disappears.
 - **Resilient**: progress is checkpointed; a crash or reboot resumes the scan
   where it stopped. `scan stop` / `scan resume` at will.
 - **Always-on service** (systemd) with crontab scheduling: `schedule add 30 2 * * 1-5`,
@@ -129,7 +129,7 @@ find /usr/share/ASHunter/AS64500 -name alives.txt -exec cat {} +
   "prefix": "203.0.113.0/24",
   "asn": "AS64500",
   "children": ["203.0.113.128/25"],
-  "scan": { "run_id": 3, "status": "done", "egress": "direct (raw)", "reduced_mode": false },
+  "scan": { "run_id": 3, "status": "done", "egress": "DIRECT (raw)", "reduced_mode": false },
   "total_ips": 256,
   "alive": 2,
   "filtered": 1,
@@ -160,7 +160,7 @@ and output already in place, and lets the service run it:
 ashunter(AS64500) > nmap 203.0.113.0/24
 [*] Input   42 IPs of AS64500 203.0.113.0/24 → /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000/targets.txt
 [*] Output  /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000 (part 1)
-[*] Egress  direct (raw) · exit 198.51.100.7
+[*] Egress  DIRECT (raw) · exit 198.51.100.7
 [*] Suggested command below: change or add flags and press Enter to run it. An empty line cancels.
 nmap> nmap -sV -Pn -n -iL .../targets.txt -oA .../part1█
 ```
@@ -192,16 +192,25 @@ msf6 > db_import /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/latest/nmap.xm
 A run folder holds `targets.txt`, `partN.{xml,nmap,gnmap}`, `pending-N.txt`,
 `console.log` (everything nmap printed), `state.json` and `nmap.xml`.
 
-When the egress is Tor or a SOCKS5 proxy, the suggested command goes through
-`proxychains4` with a config written for that run (the system one is not
-touched) and uses `-sT --top-ports 100 --max-hostgroup 1`: proxychains makes
-nmap connect one port at a time, so one host per group costs no speed and every
-host is saved as soon as it is done. Keep in mind that through proxychains a
-port nmap reports as `closed` may only mean the proxy could not reach it: open
-ports are reliable, closed ones are not. If the proxy dies, nmap marks every
-remaining port closed and ends early; ASHunter checks the egress when nmap ends
-and, if it is gone, discards the hosts finished after the last good check. If the edited command drops proxychains, ASHunter asks
-before running it.
+The suggested command follows the egress, like the probe does:
+
+- **DIRECT**: `nmap -sV -Pn -n`.
+- **TOR_TRANSPARENT**: plain `nmap -sT -sV -Pn -n --top-ports 100
+  --max-hostgroup 1`. The gateway routes it, so there is no proxy to set up.
+  Only a connect scan makes sense there, and every connect succeeds through the
+  gateway, so nmap lists ports as open that are not: trust the services `-sV`
+  identifies, not the open/closed list. ICMP and UDP do not leave in this mode.
+- **SOCKS5_EXPLICIT** (only when you set `egress socks5://...`): the same
+  connect scan through `proxychains4`, with a config written for that run (the
+  system one is not touched). Through proxychains a port nmap reports as
+  `closed` may only mean the proxy could not reach it. If the edited command
+  drops proxychains, ASHunter asks before running it.
+
+Through Tor, nmap connects one port at a time, so one host per group costs no
+speed and every host is saved as soon as it is done. If the egress drops while
+nmap runs, nmap marks the remaining ports closed or filtered and ends early;
+ASHunter checks the egress when nmap ends and, if it is gone, discards the
+hosts finished after the last good check.
 
 ## How liveness is decided
 
@@ -221,26 +230,32 @@ reason as a possible middlebox.
 
 ## Egress modes
 
-ASHunter tells apart four situations before every scan:
+Before every scan ASHunter looks at the route as it is, without using any
+proxy, and classifies it:
 
-| Situation | What ASHunter does |
-|---|---|
-| Direct link | Full probe with raw packets (ICMP, SYN, ACK, canary) |
-| Tor or any SOCKS5 proxy | Reduced probe: TCP connect through the proxy; the proxy's reply tells *refused* (host exists) from *unreachable* |
-| Transparent interception (a Tor gateway, a transparent proxy) | Raw probes are useless there: the gateway would answer SYN-ACK for every IP. ASHunter detects it (connections to addresses that cannot exist succeed) and switches to the gateway's SOCKS5 port, or refuses to scan |
-| No connectivity | Refuses to scan |
+| Mode | How it is recognised | Probe |
+|---|---|---|
+| `DIRECT` | Normal connectivity, nothing intercepts TCP | Full probe with raw packets (ICMP, SYN, ACK, canary) as root; TCP connect otherwise |
+| `TOR_TRANSPARENT` | A gateway intercepts TCP (connections to addresses that cannot exist succeed) and the exit is Tor | TCP only, through the gateway: a port counts when the far end sends data (a banner, or a reply to a HEAD or TLS hello); a connection closed by the far end means the host exists. No ICMP, UDP or raw packets |
+| `SOCKS5_EXPLICIT` | Only when `egress` is set to `socks5://host:port` | TCP connect through that proxy; its reply tells *refused* (host exists) from *unreachable* |
+| `OFFLINE` | No TCP connectivity | Refuses to scan |
+| `UNKNOWN` | Anything else (interception without a Tor exit, Tor without interception, checks that fail) | Refuses to scan |
 
-A SOCKS5 port is looked for, in this order, in `ASHUNTER_SOCKS`, `ALL_PROXY`,
-the proxychains config, the default gateway on port 9050 and 127.0.0.1:9050/9150.
-Nothing is assumed to run on localhost and nothing in the system is changed:
-interfaces, routes, firewall, DNS and Tor stay as they are.
+A Tor exit IP alone does not mean a proxy is used: in `TOR_TRANSPARENT` the
+gateway does all the routing, and ASHunter (and the nmap it suggests) connects
+normally. A SOCKS5 port is never looked for or used on its own, not even one on
+the gateway. Nothing in the system is changed: interfaces, routes, firewall,
+DNS and Tor stay as they are.
 
 | `egress` value | Meaning |
 |---|---|
-| `auto` (default) | Use what is detected. Never falls back to direct when a proxy or interception is seen |
-| `direct` | Only a direct link; refuses if traffic is intercepted |
-| `tor` | Only through Tor; refuses if the exit is not Tor |
-| `socks5://host:port` | Only through that proxy |
+| `auto` (default) | Use the detected mode; refuse `OFFLINE` and `UNKNOWN` |
+| `direct` | Only `DIRECT`; refuses if traffic is intercepted |
+| `tor` | Only `TOR_TRANSPARENT` |
+| `socks5://host:port` | Only through that proxy (`SOCKS5_EXPLICIT`) |
+
+There is no fallback in any direction: if the required mode is not there, the
+scan does not start.
 
 During a scan the egress is checked again every `egress.check`. If it changes
 or disappears (Tor stopped, kill switch, proxy down), the scan is aborted at
@@ -249,16 +264,16 @@ is left as failed, ready for `scan resume`. A scan started through one egress
 does not resume through another unless forced with `scan resume #id -f`.
 
 `egress` in the console runs the detection and shows the mode, the probe engine,
-the proxy, whether the exit is Tor and the public exit IP: exactly what the next
-scan will use. Example behind a Tor gateway VM whose default route is the
-gateway:
+whether the exit is Tor and the public exit IP: exactly what the next scan will
+use. Example on a machine whose only route is a transparent Tor gateway:
 
 ```text
 ashunter > setg egress tor
 ashunter > egress
-Egress   tor-socks via 10.0.0.1:9050 · exit 192.0.2.10
-         transparent interception detected; Tor SOCKS5 on the default gateway
-Engine   connect (reduced mode: TCP connect to the ports, canary when one answers; no ICMP/ACK)
+Mode     TOR_TRANSPARENT
+Egress   TOR_TRANSPARENT (transparent) · exit 192.0.2.10
+         TCP is intercepted on the path and leaves through Tor (transparent gateway)
+Engine   transparent (TCP only, through the gateway: a port counts when the far end sends data; no ICMP, UDP or raw packets)
 Tor      yes
 ```
 
@@ -276,13 +291,13 @@ selected AS, `setg` globally.
 | `canary` | auto | canary port: auto, a port, or off |
 | `retries` | 2 | passes; later passes only re-probe silent IPs |
 | `wait` | 2s | wait for late replies (raw) |
-| `timeout` | 3s | per connection (connect/socks) |
-| `threads` | 200 | concurrent connections (connect/socks) |
+| `timeout` | 3s | per connection (direct connect) |
+| `threads` | 200 | concurrent connections (direct connect) |
 | `egress` | auto | auto, direct, tor or socks5://host:port |
 | `egress.check` | 15s | how often the egress is re-checked during a scan |
-| `proxy.rate` | 25 | connections/s through a proxy |
-| `proxy.threads` | 64 | concurrent connections through a proxy |
-| `proxy.timeout` | 10s | per connection through a proxy |
+| `proxy.rate` | 25 | connections/s through Tor or a SOCKS5 proxy |
+| `proxy.threads` | 64 | concurrent connections through Tor or a SOCKS5 proxy |
+| `proxy.timeout` | 15s | per connection through Tor or a SOCKS5 proxy |
 | `fw.ratio` | 0.95 | share of a /24 answering identically to call it a firewall |
 | `fw.minsample` | 64 | settled IPs of a /24 before deciding |
 | `sources` | ripe,radb | prefix sources |

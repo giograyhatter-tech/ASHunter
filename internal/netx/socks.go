@@ -168,3 +168,30 @@ func (s *Socks) DialContext(ctx context.Context, network, addr string) (net.Conn
 	}
 	return c, nil
 }
+
+// Greet checks that the proxy answers a SOCKS5 method negotiation, without
+// opening any stream. Used by the egress watchdog.
+func (s *Socks) Greet(ctx context.Context) error {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	c, err := d.DialContext(ctx, "tcp", s.Addr)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	methods := []byte{0x05, 0x01, 0x00}
+	if s.User != "" {
+		methods = []byte{0x05, 0x02, 0x00, 0x02}
+	}
+	if _, err := c.Write(methods); err != nil {
+		return err
+	}
+	var hdr [2]byte
+	if _, err := io.ReadFull(c, hdr[:]); err != nil {
+		return err
+	}
+	if hdr[0] != 0x05 || hdr[1] == 0xff {
+		return errors.New("not a usable SOCKS5 proxy")
+	}
+	return nil
+}
