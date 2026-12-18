@@ -22,11 +22,11 @@ func TestCronWeekdays(t *testing.T) {
 func TestShortcuts(t *testing.T) {
 	from := time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC)
 	cases := map[string]time.Time{
-		"@daily":    time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC),
-		"@hourly":   time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC),
-		"@monthly":  time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		"@every 6h": from.Add(6 * time.Hour),
-		"*/15 * * * *": time.Date(2026, 12, 18, 3, 15, 0, 0, time.UTC),
+		"@daily":          time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC),
+		"@hourly":         time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC),
+		"@monthly":        time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+		"@every 6h":       from.Add(6 * time.Hour),
+		"*/15 * * * *":    time.Date(2026, 12, 18, 3, 15, 0, 0, time.UTC),
 		"0 9 * * mon,thu": time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC),
 	}
 	for spec, want := range cases {
