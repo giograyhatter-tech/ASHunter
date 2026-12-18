@@ -807,11 +807,14 @@ func nmapStatus(dir string, st *nmapState) NmapStatus {
 func suggestNmap(dir, proxy string, a nmapAttempt) string {
 	var cmd []string
 	if proxy != "" {
-		cmd = []string{"proxychains4", "-q", "-f", shq(proxy), "nmap", "-sT"}
+		// proxychains makes nmap connect one port at a time: one host per
+		// group costs no speed and gets every host saved as soon as it is
+		// done; the 1000 default ports would take days through Tor.
+		cmd = []string{"proxychains4", "-q", "-f", shq(proxy), "nmap", "-sT", "-sV", "-Pn", "-n", "--top-ports", "100", "--max-hostgroup", "1"}
 	} else {
-		cmd = []string{"nmap"}
+		cmd = []string{"nmap", "-sV", "-Pn", "-n"}
 	}
-	cmd = append(cmd, "-sV", "-Pn", "-n", "-iL", shq(filepath.Join(dir, a.Input)), "-oA", shq(filepath.Join(dir, a.Output)))
+	cmd = append(cmd, "-iL", shq(filepath.Join(dir, a.Input)), "-oA", shq(filepath.Join(dir, a.Output)))
 	return strings.Join(cmd, " ")
 }
 
