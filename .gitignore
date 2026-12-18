@@ -1,0 +1,26 @@
+# binarios y artefactos
+/dist/
+/bin/
+/ashunter
+*.exe
+*.test
+*.out
+coverage.*
+
+# datos locales (nunca subir resultados ni bases de datos)
+*.db
+*.db-wal
+*.db-shm
+/data/
+results/
+
+# capturas y notas locales
+*.png
+*.jpg
+!docs/img/*.png
+
+# editores / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
