@@ -309,16 +309,28 @@ func (s *Store) ActiveRun(asn int) (Run, bool) {
 	return rs[0], true
 }
 
-// LastDone returns the latest finished scan of an AS before beforeID
-// (beforeID<=0: the very last one).
+// LastDone returns the latest finished scan of an AS, by finish time; with
+// beforeID > 0, the latest one that finished before scan beforeID did.
 func (s *Store) LastDone(asn int, beforeID int64) (Run, bool) {
-	q := `WHERE asn=? AND status='done' ORDER BY id DESC LIMIT 1`
+	q := `WHERE asn=? AND status='done' ORDER BY finished DESC, id DESC LIMIT 1`
 	args := []any{asn}
 	if beforeID > 0 {
-		q = `WHERE asn=? AND status='done' AND id<? ORDER BY id DESC LIMIT 1`
+		q = `WHERE asn=? AND status='done' AND id<>? AND finished <= (SELECT finished FROM runs WHERE id=?) ORDER BY finished DESC, id DESC LIMIT 1`
+		args = append(args, beforeID)
 		args = append(args, beforeID)
 	}
 	rs, err := s.queryRuns(q, args...)
+	if err != nil || len(rs) == 0 {
+		return Run{}, false
+	}
+	return rs[0], true
+}
+
+// LatestDone returns the most recently finished scan of an AS other than
+// exclude: the baseline a running scan is compared with, even when an older
+// scan is resumed after a newer one finished.
+func (s *Store) LatestDone(asn int, exclude int64) (Run, bool) {
+	rs, err := s.queryRuns(`WHERE asn=? AND status='done' AND id<>? ORDER BY finished DESC, id DESC LIMIT 1`, asn, exclude)
 	if err != nil || len(rs) == 0 {
 		return Run{}, false
 	}

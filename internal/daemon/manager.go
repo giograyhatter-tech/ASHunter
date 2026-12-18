@@ -538,6 +538,41 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 		return output.ScanInfo{RunID: run.ID, Status: status, Egress: eg.String(), Reduced: eg.Reduced(),
 			Started: startedAt, Updated: time.Now()}
 	}
+	// Until this scan ends, the files keep what the last complete scan
+	// confirmed: a host only leaves alives.txt when a finished scan no longer
+	// sees it, so whoever reads them mid-scan never gets a partial list.
+	var prevAlive []store.Result
+	var prevID int64
+	if pr, ok := m.st.LatestDone(run.ASN, run.ID); ok {
+		prevAlive, _ = m.st.Results(pr.ID, analyze.Alive)
+		prevID = pr.ID
+	}
+	firstSeen, _ := m.st.FirstSeen(run.ASN)
+	live := func(alive, filtered []output.HostInfo) []output.HostInfo {
+		have := map[uint32]bool{}
+		for _, h := range alive {
+			have[h.IP] = true
+		}
+		for _, h := range filtered {
+			have[h.IP] = true
+		}
+		out := append([]output.HostInfo(nil), alive...)
+		for _, r := range prevAlive {
+			ip, ok := cidr.ParseIP(r.IP)
+			if !ok || have[ip] {
+				continue
+			}
+			out = append(out, output.HostInfo{IP: ip, V: analyze.Verdict{State: analyze.Alive, Conf: "unconfirmed",
+				Reason: fmt.Sprintf("%s (scan #%d; not seen again yet by scan #%d)", r.Reason, prevID, run.ID)}})
+		}
+		for i := range out {
+			if out[i].FirstSeen == 0 {
+				out[i].FirstSeen = firstSeen[cidr.IPStr(out[i].IP)]
+			}
+		}
+		sort.Slice(out, func(a, b int) bool { return out[a].IP < out[b].IP })
+		return out
+	}
 	hotStop := make(chan struct{})
 	hotDone := make(chan struct{})
 	go func() {
@@ -550,7 +585,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				return
 			case <-t.C:
 				alive, filtered := writeTree(false)
-				if err := m.w.WriteTree(run.ASN, tree, alive, filtered, scanInfo("running")); err != nil {
+				if err := m.w.WriteTree(run.ASN, tree, live(alive, filtered), filtered, scanInfo("running")); err != nil {
 					m.log.Printf("live write: %v", err)
 				}
 			}
@@ -752,13 +787,13 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 			mu.Unlock()
 		}
 		alive, filtered := writeTree(false)
-		m.w.WriteTree(run.ASN, tree, alive, filtered, scanInfo("interrupted"))
+		m.w.WriteTree(run.ASN, tree, live(alive, filtered), filtered, scanInfo("interrupted"))
 		return fmt.Errorf("%v; scan aborted, %d observations since %s discarded (scan resume #%d once the egress is back)",
 			eErr, n, gAt.Format("15:04:05"), run.ID)
 	}
 	if runErr != nil {
 		alive, filtered := writeTree(false)
-		m.w.WriteTree(run.ASN, tree, alive, filtered, scanInfo("interrupted"))
+		m.w.WriteTree(run.ASN, tree, live(alive, filtered), filtered, scanInfo("interrupted"))
 		return runErr
 	}
 
@@ -786,7 +821,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	for _, h := range alive {
 		cur[cidr.IPStr(h.IP)] = true
 	}
-	if prevRun, ok := m.st.LastDone(run.ASN, run.ID); ok {
+	if prevRun, ok := m.st.LatestDone(run.ASN, run.ID); ok {
 		stats.PrevRun = prevRun.ID
 		prevRes, _ := m.st.Results(prevRun.ID, analyze.Alive)
 		old := map[string]bool{}
