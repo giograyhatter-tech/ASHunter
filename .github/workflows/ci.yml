@@ -38,7 +38,15 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/ashunter-arm64 ./cmd/ashunter
           CGO_ENABLED=0 GOOS=linux GOARCH=386 go build -o /tmp/ashunter-386 ./cmd/ashunter
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o /tmp/ashunter-arm ./cmd/ashunter
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/giograyhatter-tech/ASHunter/internal/config.Version=${GITHUB_SHA::7}" -o /tmp/dist/ashunter ./cmd/ashunter
           /tmp/ashunter-amd64 version
+
+      - name: Upload test binary (linux amd64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ashunter-linux-amd64
+          path: /tmp/dist/ashunter
+          retention-days: 7
 
   e2e:
     needs: build

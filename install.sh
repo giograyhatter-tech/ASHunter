@@ -58,6 +58,9 @@ install_source() {
   # Own Go caches in the temp dir: works without HOME (agents, cron, CI) and
   # leaves nothing behind in root's home. -modcacherw lets the trap remove it.
   export GOPATH="$TMP/gopath" GOCACHE="$TMP/gocache" GOFLAGS=-modcacherw
+  # proxy.golang.org answers 403 to Tor exit nodes: fall back to each
+  # module's own repository (checked against go.sum either way).
+  export GOPROXY="${GOPROXY:-https://proxy.golang.org|direct}"
   fetch "https://github.com/${REPO}/archive/${ref}.tar.gz" "$TMP/src.tar.gz"
   tar -C "$TMP" -xzf "$TMP/src.tar.gz"
   local dir
