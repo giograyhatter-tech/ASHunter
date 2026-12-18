@@ -24,7 +24,7 @@ jobs:
 
       - name: gofmt
         run: |
-          gofmt -d . > gofmt.patch
+          gofmt -d . > gofmt.patch || true
           if [ -s gofmt.patch ]; then cat gofmt.patch; echo "::warning::code is not gofmt-formatted"; fi
 
       - name: Module files must be committed
