@@ -191,8 +191,14 @@ func (c *Client) printErrs(errs []string) bool {
 	return len(errs) > 0
 }
 
-func (c *Client) infof(f string, a ...any) { fmt.Println(c.col(cBlue, "[*]") + " " + fmt.Sprintf(f, a...)) }
-func (c *Client) warnf(f string, a ...any) { fmt.Println(c.col(cYellow, "[!]") + " " + fmt.Sprintf(f, a...)) }
+func (c *Client) infof(f string, a ...any) {
+	fmt.Println(c.col(cBlue, "[*]") + " " + fmt.Sprintf(f, a...))
+}
+
+func (c *Client) warnf(f string, a ...any) {
+	fmt.Println(c.col(cYellow, "[!]") + " " + fmt.Sprintf(f, a...))
+}
+
 func (c *Client) errorf(f string, a ...any) {
 	fmt.Fprintln(os.Stderr, c.col(cRed, "[-]")+" "+fmt.Sprintf(f, a...))
 }
