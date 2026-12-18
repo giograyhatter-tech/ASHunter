@@ -195,12 +195,15 @@ func (e *connectEngine) Close() {
 // service answers is sent (an HTTP HEAD, or a TLS ClientHello on TLS ports;
 // services that speak first, like SSH, answer anyway) and:
 //
-//	data before the timeout  -> "open" (the host exists)
-//	anything else            -> no evidence
+//	data before the timeout          -> "open"   (the host exists)
+//	closed with no data, quickly     -> "closed" (the target refused)
+//	anything else                    -> no evidence
 //
-// A close with no data proves nothing here: Tor closes streams it could not
-// open (exit timeouts, circuit failures) the same way, even to TEST-NET
-// addresses, so a refused port cannot be told from a missing host.
+// When the target refuses, the exit sends CONNECTREFUSED and Tor closes the
+// stream at once (one circuit round trip). Streams Tor could not open (exit
+// timeouts, no route, circuit failures) are retried first, from 10s on, and
+// then closed the same way, even to TEST-NET addresses; so only a close
+// within transparentRefused counts.
 func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
 	t0 := time.Now()
 	d := net.Dialer{Timeout: 5 * time.Second}
@@ -216,13 +219,20 @@ func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint
 		return "", 0
 	}
 	var b [1]byte
-	n, _ := c.Read(b[:])
+	n, err := c.Read(b[:])
 	rtt := time.Since(t0)
-	if n > 0 {
+	switch {
+	case n > 0:
 		return "open", rtt
+	case rtt < transparentRefused && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)):
+		return "closed", rtt
 	}
 	return "", 0
 }
+
+// transparentRefused is how soon a close must come to mean "refused": well
+// under the 10s after which Tor starts retrying a stream it could not open.
+const transparentRefused = 5 * time.Second
 
 var tlsPorts = map[uint16]bool{443: true, 465: true, 636: true, 853: true, 993: true, 995: true, 8443: true, 9443: true}
 

@@ -236,7 +236,7 @@ proxy, and classifies it:
 | Mode | How it is recognised | Probe |
 |---|---|---|
 | `DIRECT` | Normal connectivity, nothing intercepts TCP | Full probe with raw packets (ICMP, SYN, ACK, canary) as root; TCP connect otherwise |
-| `TOR_TRANSPARENT` | A gateway intercepts TCP (connections to addresses that cannot exist succeed) and the exit is Tor | TCP only, through the gateway: a port counts when the far end sends data (a banner, or a reply to a HEAD or TLS hello). A close with no data proves nothing (Tor closes streams it cannot open the same way), so hosts with every probed port closed or filtered are not seen. No ICMP, UDP or raw packets |
+| `TOR_TRANSPARENT` | A gateway intercepts TCP (connections to addresses that cannot exist succeed) and the exit is Tor | TCP only, through the gateway: a port counts when the far end sends data (a banner, or a reply to a HEAD or TLS hello). A close with no data counts as *refused* (host exists) only if it comes within 5s: Tor closes a refused stream at once, while streams it cannot open are retried from 10s on and then closed the same way, even to TEST-NET. No ICMP, UDP or raw packets |
 | `SOCKS5_EXPLICIT` | Only when `egress` is set to `socks5://host:port` | TCP connect through that proxy; its reply tells *refused* (host exists) from *unreachable* |
 | `OFFLINE` | No TCP connectivity | Refuses to scan |
 | `UNKNOWN` | Anything else (interception without a Tor exit, Tor without interception, checks that fail) | Refuses to scan |
