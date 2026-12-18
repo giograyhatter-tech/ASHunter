@@ -6,6 +6,7 @@
 # Options (environment variables):
 #   ASHUNTER_VERSION=v1.0.0   install a specific release (default: latest)
 #   ASHUNTER_FROM_SOURCE=1    build from source with Go instead of downloading a binary
+#   ASHUNTER_BINARY=/path     install a binary you already have (offline, or built elsewhere)
 #
 # Behind Tor/proxychains: curl honours ALL_PROXY, e.g.
 #   curl -fsSL --socks5-hostname 127.0.0.1:9050 <url> | sudo ALL_PROXY=socks5h://127.0.0.1:9050 bash
@@ -68,7 +69,10 @@ install_source() {
   (cd "$dir" && go mod tidy && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$BIN" ./cmd/ashunter)
 }
 
-if [ "${ASHUNTER_FROM_SOURCE:-0}" = "1" ]; then
+if [ -n "${ASHUNTER_BINARY:-}" ]; then
+  [ -x "$ASHUNTER_BINARY" ] || die "$ASHUNTER_BINARY is not an executable file"
+  install -m 0755 "$ASHUNTER_BINARY" "$BIN"
+elif [ "${ASHUNTER_FROM_SOURCE:-0}" = "1" ]; then
   install_source
 else
   install_binary || { info "no release binary available, building from source"; install_source; }
