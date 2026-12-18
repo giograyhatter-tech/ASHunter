@@ -252,7 +252,7 @@ ashunter > setg egress tor
 ashunter > egress
 Egress   tor-socks via 10.0.0.1:9050 · exit 192.0.2.10
          transparent interception detected; Tor SOCKS5 on the default gateway
-Engine   connect (reduced mode: TCP connect, no ICMP/ACK/canary)
+Engine   connect (reduced mode: TCP connect to the ports, canary when one answers; no ICMP/ACK)
 Tor      yes
 ```
 
@@ -275,8 +275,8 @@ selected AS, `setg` globally.
 | `egress` | auto | auto, direct, tor or socks5://host:port |
 | `egress.check` | 15s | how often the egress is re-checked during a scan |
 | `proxy.rate` | 25 | connections/s through a proxy |
-| `proxy.threads` | 16 | concurrent connections through a proxy |
-| `proxy.timeout` | 20s | per connection through a proxy |
+| `proxy.threads` | 64 | concurrent connections through a proxy |
+| `proxy.timeout` | 10s | per connection through a proxy |
 | `fw.ratio` | 0.95 | share of a /24 answering identically to call it a firewall |
 | `fw.minsample` | 64 | settled IPs of a /24 before deciding |
 | `sources` | ripe,radb | prefix sources |

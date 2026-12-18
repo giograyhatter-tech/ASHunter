@@ -351,7 +351,7 @@ func (s *session) cmdEgress() {
 	// is printed here is what the next scan gets.
 	engine := "raw (full mode: ICMP + SYN + ACK + canary)"
 	if eg.Reduced() {
-		engine = "connect (reduced mode: TCP connect, no ICMP/ACK/canary)"
+		engine = "connect (reduced mode: TCP connect to the ports, canary when one answers; no ICMP/ACK)"
 	}
 	s.pf("Egress   %s", eg)
 	if eg.Detail != "" {
@@ -1400,17 +1400,25 @@ func (s *session) cmdAuto(args []string) {
 // ---------------- options ----------------
 
 func (s *session) cmdShow(args []string) {
-	if len(args) > 0 && args[0] != "options" {
-		s.ef("usage: show options")
-		return
+	if len(args) > 0 && strings.ToLower(args[0]) == "options" {
+		args = args[1:]
+	}
+	asn := s.asn
+	if len(args) > 0 {
+		m := asRe.FindStringSubmatch(args[0])
+		if m == nil || len(args) > 1 {
+			s.ef("usage: show options [ASN]")
+			return
+		}
+		asn, _ = strconv.Atoi(m[1])
 	}
 	var rows [][]string
 	for _, o := range config.Options {
-		rows = append(rows, []string{o.Key, s.d.opt(s.asn, o.Key), s.d.optScope(s.asn, o.Key), o.Desc})
+		rows = append(rows, []string{o.Key, s.d.opt(asn, o.Key), s.d.optScope(asn, o.Key), o.Desc})
 	}
 	scope := "global"
-	if s.asn > 0 {
-		scope = fmt.Sprintf("AS%d", s.asn)
+	if asn > 0 {
+		scope = fmt.Sprintf("AS%d", asn)
 	}
 	s.pf("Effective options (%s):", scope)
 	s.table([]string{"OPTION", "VALUE", "FROM", "DESCRIPTION"}, rows)

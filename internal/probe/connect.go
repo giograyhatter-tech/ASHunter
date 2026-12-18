@@ -52,7 +52,9 @@ func newConnect(plan Plan, socks *netx.Socks) *connectEngine {
 		cp.Timeout = plan.Timeout
 		e.socks = &cp
 	}
-	for i := 0; i < plan.Threads; i++ {
+	// Threads counts connections; each worker opens one per port at once.
+	workers := plan.Threads / max(1, len(plan.Ports))
+	for i := 0; i < max(1, workers); i++ {
 		e.wg.Add(1)
 		go e.worker()
 	}
@@ -94,10 +96,6 @@ func (e *connectEngine) worker() {
 		<-e.stop
 		cancel()
 	}()
-	ports := append([]uint16(nil), e.plan.Ports...)
-	if e.plan.Canary != 0 {
-		ports = append(ports, e.plan.Canary)
-	}
 	for {
 		var j job
 		select {
@@ -105,19 +103,41 @@ func (e *connectEngine) worker() {
 		case <-e.stop:
 			return
 		}
-		for _, p := range ports {
+		// The ports of one IP are tried at the same time: a silent IP costs
+		// one timeout, not one per port (through Tor that is most of the
+		// time of a scan).
+		var (
+			wg        sync.WaitGroup
+			mu        sync.Mutex
+			responded bool
+		)
+		for _, p := range e.plan.Ports {
+			if e.pace.Wait(ctx, 1) != nil {
+				wg.Wait()
+				return
+			}
+			wg.Add(1)
+			go func(p uint16) {
+				defer wg.Done()
+				state, rtt := e.try(ctx, j.ip, p)
+				if state == "" {
+					return
+				}
+				mu.Lock()
+				responded = true
+				mu.Unlock()
+				e.emit(Obs{IP: j.ip, Probe: TCPProbe(p), State: state, RTT: rtt, TS: time.Now()})
+			}(p)
+		}
+		wg.Wait()
+		// The canary only matters when there is TCP evidence to judge.
+		if responded && e.plan.Canary != 0 {
 			if e.pace.Wait(ctx, 1) != nil {
 				return
 			}
-			state, rtt := e.try(ctx, j.ip, p)
-			if state == "" {
-				continue
+			if state, rtt := e.try(ctx, j.ip, e.plan.Canary); state != "" {
+				e.emit(Obs{IP: j.ip, Probe: ProbeCanary, State: state, RTT: rtt, TS: time.Now()})
 			}
-			name := TCPProbe(p)
-			if p == e.plan.Canary {
-				name = ProbeCanary
-			}
-			e.emit(Obs{IP: j.ip, Probe: name, State: state, RTT: rtt, TS: time.Now()})
 		}
 		e.emit(Obs{Idx: j.idx, IP: j.ip, Probe: ProbeDone, TS: time.Now()})
 	}

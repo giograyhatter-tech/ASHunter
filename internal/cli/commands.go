@@ -46,7 +46,7 @@ var Commands = []Cmd{
 		"Crontab-style scheduling. 'edit' opens your editor like 'crontab -e'", "Automation"},
 	{"auto", []string{"on", "off"}, "auto [on|off]", "Global switch for automatic (scheduled) scanning", "Automation"},
 
-	{"show", []string{"options"}, "show options", "Effective options (AS > global > default)", "Options"},
+	{"show", []string{"options"}, "show options [ASN]", "Effective options (AS > global > default)", "Options"},
 	{"set", nil, "set <option> <value>", "Set an option (in the AS if one is selected, otherwise global)", "Options"},
 	{"setg", nil, "setg <option> <value>", "Set a global option", "Options"},
 	{"unset", nil, "unset <option>", "Go back to the inherited value", "Options"},
