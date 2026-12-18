@@ -700,7 +700,8 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	}
 	type sendErrer interface{ SendErr() error }
 	sessionStart := time.Now()
-	var sentIPs uint64
+	var sentIPs atomic.Uint64
+	var progStart uint64 // guarded by trMu
 	ppi := float64(plan.PacketsPerIP())
 	if eg.Reduced() {
 		ppi = float64(len(plan.Ports))
@@ -708,11 +709,31 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 			ppi++
 		}
 	}
+	// Progress by time, not by IPs sent: through Tor or on a slow second pass
+	// minutes can go by between batches of IPs.
+	progStop := make(chan struct{})
+	go func() {
+		tk := time.NewTicker(time.Second)
+		defer tk.Stop()
+		for {
+			select {
+			case <-progStop:
+				return
+			case <-tk.C:
+				trMu.Lock()
+				t, st := tr, progStart
+				trMu.Unlock()
+				if t != nil {
+					m.updateProg(j, t, st, space.N, sessionStart, sentIPs.Load(), ppi)
+				}
+			}
+		}
+	}()
 	runErr := func() error {
 		for ; pass <= p.Passes; pass++ {
 			t := newTracker(start)
 			trMu.Lock()
-			tr, curPass = t, pass
+			tr, curPass, progStart = t, pass, start
 			trMu.Unlock()
 			phase := fmt.Sprintf("pass %d/%d", pass, p.Passes)
 			j.setProg(func(pr *Progress) { pr.Phase, pr.Pass = phase, pass })
@@ -725,19 +746,17 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				if err := eng.Probe(ctx, i, ip); err != nil {
 					return err
 				}
-				sentIPs++
-				if se, ok := eng.(sendErrer); ok && sentIPs%256 == 0 {
-					if err := se.SendErr(); err != nil {
-						return err
+				if n := sentIPs.Add(1); n%256 == 0 {
+					if se, ok := eng.(sendErrer); ok {
+						if err := se.SendErr(); err != nil {
+							return err
+						}
 					}
-				}
-				if sentIPs%64 == 0 {
-					m.updateProg(j, t, start, space.N, sessionStart, sentIPs, ppi)
 				}
 			}
 			for {
 				_, done := t.state()
-				m.updateProg(j, t, start, space.N, sessionStart, sentIPs, ppi)
+				m.updateProg(j, t, start, space.N, sessionStart, sentIPs.Load(), ppi)
 				if done >= space.N-start {
 					break
 				}
@@ -752,11 +771,13 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				trMu.Lock()
 				tr = newTracker(0)
 				curPass = pass + 1
+				progStart = 0
 				trMu.Unlock()
 			}
 		}
 		return nil
 	}()
+	close(progStop)
 	if runErr == nil {
 		trMu.Lock()
 		tr, curPass = nil, p.Passes+1
@@ -848,7 +869,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	end := time.Now()
 	stats.Duration = end.Sub(startedAt).Seconds()
 	if el := time.Since(sessionStart).Seconds(); el > 0 {
-		stats.Rate = float64(sentIPs) * ppi / el
+		stats.Rate = float64(sentIPs.Load()) * ppi / el
 	}
 	if err := m.w.WriteTree(run.ASN, tree, alive, filtered, scanInfo("done")); err != nil {
 		return err
