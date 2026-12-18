@@ -7,11 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- `nmap [ASN] [prefix]`: writes the alive IPs to a `targets.txt` and prepares an
-  output folder (`_nmap/<timestamp>/` next to the results), then types the
-  suggested nmap command into the console so flags can be changed before
-  pressing Enter. Through a proxy it uses proxychains4 with its own config.
-  `_nmap/latest` points to the last run, ready for Metasploit's `db_import`.
+- `nmap [ASN] [prefix]`: nmap on the alive IPs, run by the service. ASHunter
+  writes the input list and output folder (`_nmap/<timestamp>/`) and types the
+  suggested command in for editing. If nmap dies, the hosts it finished are
+  kept and `nmap resume` runs the same command on the pending IPs; all parts
+  are merged into one valid `nmap.xml` for `db_import`. Stopped if the egress
+  changes. Through a proxy it uses proxychains4 with its own config.
 - Egress detection that tells apart a direct link, Tor or any SOCKS5 proxy,
   transparent interception (e.g. a Tor gateway VM) and no connectivity. The
   SOCKS5 port is also looked for on the default gateway. `egress tor` and

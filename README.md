@@ -153,32 +153,49 @@ sqlite3 /var/lib/ashunter/ashunter.db "SELECT ip, reason FROM results WHERE verd
 ## Going further with nmap
 
 ASHunter only tells which IPs respond. For services, `nmap` in the console
-prepares an nmap run on the alive IPs of the AS (or of one prefix) and puts
-everything in place:
+prepares an nmap run on the alive IPs of the AS (or of one prefix), with input
+and output already in place, and lets the service run it:
 
 ```text
 ashunter(AS64500) > nmap 203.0.113.0/24
-[*] Input   42 alive IPs of AS64500 203.0.113.0/24 → /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000/targets.txt
-[*] Output  /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000
+[*] Input   42 IPs of AS64500 203.0.113.0/24 → /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000/targets.txt
+[*] Output  /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/20261218-103000 (part 1)
 [*] Egress  direct (raw) · exit 198.51.100.7
 [*] Suggested command below: change or add flags and press Enter to run it. An empty line cancels.
-nmap> nmap -sV -Pn -n -iL .../targets.txt -oA .../nmap█
+nmap> nmap -sV -Pn -n -iL .../targets.txt -oA .../part1█
 ```
 
 The command is only a suggestion, already typed in: edit it (`-p-`, `-sC`,
-`--top-ports 100`...) and press Enter. nmap runs in your terminal; Ctrl+C stops
-it. Its output (`nmap.xml`, `nmap.nmap`, `nmap.gnmap`) stays next to the
-targets, and `_nmap/latest` always points to the last run:
+`--top-ports 100`...) and press Enter. nmap's output is shown live; Ctrl+C only
+detaches, nmap keeps running in the service (`nmap watch`, `nmap stop`,
+`nmap list`).
+
+nmap does not save what it gathered when it dies halfway (network loss, kill,
+reboot): its XML is left unfinished. ASHunter reads what nmap left after every
+attempt:
+
+- the XML has `<finished exit="success">` → the run is complete;
+- otherwise the hosts nmap did close are kept, the rest become pending, and
+  `nmap resume` runs the same command (with your flags) on the pending IPs
+  only, as `part2`, `part3`...;
+- if the egress changes or drops during the run (Tor stopped, kill switch),
+  ASHunter stops nmap and also drops the hosts finished after the last good
+  egress check, since nmap would have seen them all filtered.
+
+Every finished host of every part is merged into one valid `nmap.xml`, and
+`_nmap/latest` points to the last run:
 
 ```text
 msf6 > db_import /usr/share/ASHunter/AS64500/203.0.113.0_24/_nmap/latest/nmap.xml
 ```
 
+A run folder holds `targets.txt`, `partN.{xml,nmap,gnmap}`, `pending-N.txt`,
+`console.log` (everything nmap printed), `state.json` and `nmap.xml`.
+
 When the egress is Tor or a SOCKS5 proxy, the suggested command goes through
 `proxychains4` with a config written for that run (the system one is not
 touched) and uses `-sT`; if the edited command drops proxychains, ASHunter asks
-before running it. Without a terminal (`ashunter nmap AS64500 | ...`) the
-command is printed instead of run.
+before running it.
 
 ## How liveness is decided
 

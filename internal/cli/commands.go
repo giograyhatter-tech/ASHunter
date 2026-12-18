@@ -38,8 +38,8 @@ var Commands = []Cmd{
 	{"stats", nil, "stats [ASN] [#id]", "Statistics of the last (or given) scan", "Scanning"},
 	{"results", nil, "results [ASN] [cidr]", "Alive IPs of the last scan and why they count as alive", "Scanning"},
 	{"diff", nil, "diff [ASN] [#idA #idB]", "Changes between two scans (defaults to the last two)", "Scanning"},
-	{"nmap", nil, "nmap [ASN] [prefix]",
-		"Run nmap on the alive IPs: input list and output folder are set, the suggested command is typed in for you to edit, Enter runs it", "Scanning"},
+	{"nmap", []string{"resume", "list", "watch", "stop"}, "nmap [ASN] [prefix] | nmap resume [-f] | nmap list | nmap watch | nmap stop",
+		"nmap on the alive IPs, run by the service: input and output set, suggested command typed in to edit. If nmap dies, what it finished is kept and resume does the rest", "Scanning"},
 
 	{"schedule", []string{"list", "add", "del", "on", "off", "edit"},
 		"schedule list | add <min hour dom mon dow> [ASN] | add @daily [ASN] | del <id> | on|off <id> | edit",

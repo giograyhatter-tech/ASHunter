@@ -52,6 +52,8 @@ type Daemon struct {
 	mgr     *Manager
 	log     *log.Logger
 	started time.Time
+	ctx     context.Context // lives as long as the service
+	nm      nmapRunner
 }
 
 // Run starts the service and blocks until SIGINT/SIGTERM.
@@ -82,6 +84,8 @@ func Run(paths config.Paths, lg *log.Logger) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	d.ctx = ctx
+	d.recoverNmap()
 
 	if err := os.MkdirAll(filepath.Dir(paths.Sock), 0o755); err != nil {
 		return err
@@ -116,7 +120,7 @@ func Run(paths config.Paths, lg *log.Logger) error {
 	}
 	lg.Printf("shutting down: saving the state of the running scan...")
 	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
+	go func() { wg.Wait(); d.nm.wg.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(20 * time.Second):
