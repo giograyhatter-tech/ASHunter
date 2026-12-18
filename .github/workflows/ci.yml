@@ -37,3 +37,19 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/ashunter-amd64 ./cmd/ashunter
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/ashunter-arm64 ./cmd/ashunter
           /tmp/ashunter-amd64 version
+
+  e2e:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: CGO_ENABLED=0 go build -o /tmp/ashunter ./cmd/ashunter
+
+      - name: End-to-end (root, loopback only)
+        run: sudo -E BIN=/tmp/ashunter bash scripts/e2e.sh
