@@ -738,7 +738,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	type sendErrer interface{ SendErr() error }
 	sessionStart := time.Now()
 	var sentIPs atomic.Uint64
-	var progStart uint64 // guarded by trMu
+	var progStart uint64   // guarded by trMu
 	passAt := sessionStart // guarded by trMu: when the current pass started
 	ppi := float64(plan.PacketsPerIP())
 	if eg.Reduced() {
