@@ -868,16 +868,27 @@ func (s *session) cmdScan(args []string) {
 			return
 		}
 		if force {
-			// Accept a different egress than the one the scan started with.
+			// Continue with the egress, passes and speed configured now. What
+			// is probed (prefixes, ports, canary, order) stays as it started,
+			// so the results already taken remain valid. With fewer passes
+			// than the one the scan is in, it ends with what it has.
 			var p Params
 			if json.Unmarshal([]byte(r.Params), &p) == nil {
-				// Continue through the egress configured now, whatever it is.
+				atoi := func(k string) int { n, _ := strconv.Atoi(s.d.opt(r.ASN, k)); return n }
 				p.EgressKey, p.Egress = "", s.d.opt(r.ASN, "egress")
+				p.Passes = max(1, atoi("retries"))
+				p.Rate, p.Wait, p.Timeout, p.Threads = atoi("rate"), s.d.opt(r.ASN, "wait"), s.d.opt(r.ASN, "timeout"), atoi("threads")
+				p.EgressCheck = s.d.opt(r.ASN, "egress.check")
+				p.ProxyRate, p.ProxyThreads, p.ProxyTimeout = atoi("proxy.rate"), atoi("proxy.threads"), s.d.opt(r.ASN, "proxy.timeout")
 				if err := s.d.st.SetRunParams(id, p); err != nil {
 					s.ef("%v", err)
 					return
 				}
-				s.pf("Scan #%d will continue through the egress configured now (egress %s)", id, p.Egress)
+				s.pf("Scan #%d will continue with the options configured now: egress %s · retries %d · proxy %d conns, %d/s, %s",
+					id, p.Egress, p.Passes, p.ProxyThreads, p.ProxyRate, p.ProxyTimeout)
+				if r.Pass > p.Passes {
+					s.pf("It was in pass %d and retries is %d now: it finishes with the results it has", r.Pass, p.Passes)
+				}
 			}
 		}
 		s.d.st.SetRunStatus(id, "queued", "")

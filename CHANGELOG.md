@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-19
 
 ### Changed
 - `alives.txt` is only written in prefixes with alive IPs, and removed when
@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format follows
 - The ETA of a later pass counted the time of the earlier ones.
 - `status` showed when the egress was first detected, not when the watchdog
   last confirmed it.
+- `scan resume #id -f` also takes the `retries` and speed options configured
+  now, so a slow scan can continue faster, or end with the results it has.
 
 ## [1.1.0] - 2026-12-18
 

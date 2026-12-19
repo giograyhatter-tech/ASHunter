@@ -67,7 +67,7 @@ Other options:
 
 ```bash
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.1.0 bash
+curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.2.0 bash
 
 # build from source (installs Go if missing)
 curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_FROM_SOURCE=1 bash
@@ -275,7 +275,10 @@ During a scan the egress is checked again every `egress.check`. If it changes
 or disappears (Tor stopped, kill switch, proxy down), the scan is aborted at
 once, observations taken since the last good check are discarded and the scan
 is left as failed, ready for `scan resume`. A scan started through one egress
-does not resume through another unless forced with `scan resume #id -f`.
+does not resume through another unless forced with `scan resume #id -f`, which
+continues with the egress, `retries` and speed options configured now (what is
+probed stays the same). With `retries` below the pass the scan was in, it ends
+at once with the results it already has.
 
 `egress` in the console runs the detection and shows the mode, the probe engine,
 whether the exit is Tor and the public exit IP: exactly what the next scan will
