@@ -173,6 +173,16 @@ func (m *Manager) CachedEgress() (probe.Egress, error, bool) {
 	return m.eg, m.egErr, m.egKey != ""
 }
 
+// egressVerified records a successful watchdog check, so 'status' shows when
+// the egress was last confirmed and not only when it was first detected.
+func (m *Manager) egressVerified(eg probe.Egress, at time.Time) {
+	m.egMu.Lock()
+	defer m.egMu.Unlock()
+	if m.egErr == nil && m.eg.Key() == eg.Key() {
+		m.eg.At = at
+	}
+}
+
 // Loop runs queued scans, one at a time.
 func (m *Manager) Loop(ctx context.Context) {
 	for {
@@ -548,6 +558,30 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 		prevAlive, _ = m.st.Results(pr.ID, analyze.Alive)
 		prevID = pr.ID
 	}
+	// Their observations, so their metadata keeps what was measured then.
+	prevHosts := map[uint32]*analyze.Host{}
+	if len(prevAlive) > 0 {
+		want := map[uint32]bool{}
+		for _, r := range prevAlive {
+			if ip, ok := cidr.ParseIP(r.IP); ok {
+				want[ip] = true
+			}
+		}
+		if obs, err := m.st.LoadObs(prevID); err == nil {
+			for _, s := range obs {
+				o, ok := fromStore(s)
+				if !ok || !want[o.IP] {
+					continue
+				}
+				h := prevHosts[o.IP]
+				if h == nil {
+					h = &analyze.Host{IP: o.IP, Obs: map[string]probe.Obs{}}
+					prevHosts[o.IP] = h
+				}
+				h.Obs[o.Probe] = o
+			}
+		}
+	}
 	firstSeen, _ := m.st.FirstSeen(run.ASN)
 	live := func(alive, filtered []output.HostInfo) []output.HostInfo {
 		have := map[uint32]bool{}
@@ -564,7 +598,8 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				continue
 			}
 			out = append(out, output.HostInfo{IP: ip, V: analyze.Verdict{State: analyze.Alive, Conf: "unconfirmed",
-				Reason: fmt.Sprintf("%s (scan #%d; not seen again yet by scan #%d)", r.Reason, prevID, run.ID)}})
+				Reason: fmt.Sprintf("%s (scan #%d; not seen again yet by scan #%d)", r.Reason, prevID, run.ID)},
+				H: prevHosts[ip]})
 		}
 		for i := range out {
 			if out[i].FirstSeen == 0 {
@@ -660,6 +695,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				goodAt, goodPass, goodLow = at, cp, low
 			}
 			wdMu.Unlock()
+			m.egressVerified(eg, at)
 		}
 	}()
 
@@ -703,6 +739,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	sessionStart := time.Now()
 	var sentIPs atomic.Uint64
 	var progStart uint64 // guarded by trMu
+	passAt := sessionStart // guarded by trMu: when the current pass started
 	ppi := float64(plan.PacketsPerIP())
 	if eg.Reduced() {
 		ppi = float64(len(plan.Ports))
@@ -722,10 +759,10 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				return
 			case <-tk.C:
 				trMu.Lock()
-				t, st := tr, progStart
+				t, st, at := tr, progStart, passAt
 				trMu.Unlock()
 				if t != nil {
-					m.updateProg(j, t, st, space.N, sessionStart, sentIPs.Load(), ppi)
+					m.updateProg(j, t, st, space.N, sessionStart, at, sentIPs.Load(), ppi)
 				}
 			}
 		}
@@ -734,9 +771,13 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 		for ; pass <= p.Passes; pass++ {
 			t := newTracker(start)
 			trMu.Lock()
-			tr, curPass, progStart = t, pass, start
+			tr, curPass, progStart, passAt = t, pass, start, time.Now()
+			at := passAt
 			trMu.Unlock()
-			phase := fmt.Sprintf("pass %d/%d", pass, p.Passes)
+			phase := "scanning"
+			if p.Passes > 1 {
+				phase = fmt.Sprintf("pass %d/%d", pass, p.Passes)
+			}
 			j.setProg(func(pr *Progress) { pr.Phase, pr.Pass = phase, pass })
 			for i := start; i < space.N; i++ {
 				ip := space.At(perm.At(i))
@@ -757,7 +798,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 			}
 			for {
 				_, done := t.state()
-				m.updateProg(j, t, start, space.N, sessionStart, sentIPs.Load(), ppi)
+				m.updateProg(j, t, start, space.N, sessionStart, at, sentIPs.Load(), ppi)
 				if done >= space.N-start {
 					break
 				}
@@ -903,17 +944,20 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	return m.st.SetRunStats(run.ID, stats)
 }
 
-func (m *Manager) updateProg(j *job, t *tracker, start, total uint64, since time.Time, sent uint64, ppi float64) {
+// updateProg publishes progress. The rate is over the whole session; the ETA
+// is for the current pass, from its own start (earlier passes would skew it).
+func (m *Manager) updateProg(j *job, t *tracker, start, total uint64, since, passAt time.Time, sent uint64, ppi float64) {
 	_, done := t.state()
 	el := time.Since(since).Seconds()
+	pel := time.Since(passAt).Seconds()
 	rate := 0.0
 	if el > 0 {
 		rate = float64(sent) * ppi / el
 	}
 	d := start + done
 	eta := 0.0
-	if d > start && el > 0 {
-		eta = el / float64(done) * float64(total-d)
+	if d > start && pel > 0 {
+		eta = pel / float64(done) * float64(total-d)
 	}
 	j.setProg(func(pr *Progress) {
 		pr.Done, pr.Total, pr.Rate, pr.Elapsed, pr.ETA = d, total, rate, el, eta

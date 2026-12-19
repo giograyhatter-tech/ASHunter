@@ -84,7 +84,7 @@ var Options = []Option{
 		}
 		return isInt(1, 65535)(v)
 	}},
-	{"retries", "2", "passes; later passes only re-probe silent IPs", isInt(1, 5)},
+	{"retries", "1", "passes over the AS (1 = one pass; extra passes only re-probe silent IPs)", isInt(1, 5)},
 	{"wait", "2s", "wait for late replies (raw)", isDur},
 	{"timeout", "3s", "per-connection timeout (direct connect)", isDur},
 	{"threads", "200", "concurrent connections (direct connect)", isInt(1, 5000)},
@@ -101,9 +101,9 @@ var Options = []Option{
 		}
 		return nil
 	}},
-	{"proxy.rate", "25", "connections/s through Tor or a SOCKS5 proxy", isInt(1, 10000)},
-	{"proxy.threads", "64", "concurrent connections through Tor or a SOCKS5 proxy", isInt(1, 1000)},
-	{"proxy.timeout", "15s", "per-connection timeout through Tor or a SOCKS5 proxy", isDur},
+	{"proxy.rate", "200", "connections/s through Tor or a SOCKS5 proxy", isInt(1, 10000)},
+	{"proxy.threads", "512", "concurrent connections through Tor or a SOCKS5 proxy", isInt(1, 1000)},
+	{"proxy.timeout", "8s", "per-connection timeout through Tor or a SOCKS5 proxy", isDur},
 	{"fw.ratio", "0.95", "share of a /24 answering identically => firewall", func(v string) error {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil || f <= 0.5 || f > 1 {

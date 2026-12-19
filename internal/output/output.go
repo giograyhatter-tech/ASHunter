@@ -22,6 +22,7 @@ import (
 
 	"github.com/giograyhatter-tech/ASHunter/internal/analyze"
 	"github.com/giograyhatter-tech/ASHunter/internal/cidr"
+	"github.com/giograyhatter-tech/ASHunter/internal/probe"
 )
 
 type Writer struct{ Base string }
@@ -117,7 +118,8 @@ func PrefixTree(tree []*cidr.Node, label func(cidr.Prefix) string) string {
 	return b.String()
 }
 
-// WriteTree writes alives.txt + metadata.json in every prefix folder.
+// WriteTree writes metadata.json in every prefix folder, and alives.txt in
+// those with alive IPs.
 // No duplicates: each IP only lives in its most specific folder.
 func (w *Writer) WriteTree(asn int, tree []*cidr.Node, alive, filtered []HostInfo, scan ScanInfo) error {
 	asDir := w.ASDir(asn)
@@ -132,11 +134,16 @@ func (w *Writer) WriteTree(asn int, tree []*cidr.Node, alive, filtered []HostInf
 		dir := filepath.Join(asDir, rel)
 		a := own(alive, n)
 		f := own(filtered, n)
-		if err := WriteFile(filepath.Join(dir, "alives.txt"), ipList(a)); err != nil && firstErr == nil {
+		// alives.txt exists only where there are alive IPs: an empty or
+		// unscanned prefix has none, so every alives.txt found has IPs.
+		if len(a) > 0 {
+			if err := WriteFile(filepath.Join(dir, "alives.txt"), ipList(a)); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		} else if err := os.Remove(filepath.Join(dir, "alives.txt")); err != nil && !os.IsNotExist(err) && firstErr == nil {
 			firstErr = err
 		}
-		meta := buildMeta(asn, n, a, f, scan)
-		js, _ := json.MarshalIndent(meta, "", "  ")
+		js := metaJSON(buildMeta(asn, n, a, f, scan))
 		if err := WriteFile(filepath.Join(dir, "metadata.json"), append(js, '\n')); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -145,6 +152,18 @@ func (w *Writer) WriteTree(asn int, tree []*cidr.Node, alive, filtered []HostInf
 		return firstErr
 	}
 	return pruneStale(asDir, expected)
+}
+
+// intList matches a JSON array of integers spread over several lines.
+var intList = regexp.MustCompile(`\[\s*(-?\d+(?:,\s*-?\d+)*)\s*\]`)
+
+// metaJSON indents metadata.json but keeps lists of ports on one line.
+func metaJSON(m prefixMeta) []byte {
+	js, _ := json.MarshalIndent(m, "", "  ")
+	return intList.ReplaceAllFunc(js, func(b []byte) []byte {
+		nums := strings.Fields(strings.NewReplacer("[", " ", "]", " ", ",", " ").Replace(string(b)))
+		return []byte("[" + strings.Join(nums, ", ") + "]")
+	})
 }
 
 // pruneStale removes prefix folders that no longer belong to the AS. It only
@@ -166,11 +185,17 @@ func pruneStale(asDir string, expected map[string]bool) error {
 	})
 }
 
-// hostMeta says why an IP counts as alive and since when.
+// hostMeta is what was measured on an alive IP. TTL and RTT come only from
+// raw packets on a direct route: through Tor or a proxy the TCP session ends
+// at the gateway or the exit, so neither exists there.
 type hostMeta struct {
-	Confidence string `json:"confidence"`
-	Reason     string `json:"reason"`
-	FirstSeen  string `json:"first_seen,omitempty"`
+	TTL       int     `json:"ttl,omitempty"`
+	RTTms     float64 `json:"rtt_ms,omitempty"`
+	ICMP      bool    `json:"icmp,omitempty"`
+	Open      []int   `json:"open,omitempty"`
+	Closed    []int   `json:"closed,omitempty"`
+	FirstSeen string  `json:"first_seen,omitempty"`
+	LastSeen  string  `json:"last_seen,omitempty"`
 }
 
 type scanMeta struct {
@@ -204,9 +229,52 @@ func ts(t time.Time) string {
 
 // HostMeta builds the metadata of an alive IP.
 func HostMeta(h HostInfo) hostMeta {
-	m := hostMeta{Confidence: h.V.Conf, Reason: h.V.Reason}
+	var m hostMeta
 	if h.FirstSeen > 0 {
 		m.FirstSeen = ts(time.Unix(h.FirstSeen, 0))
+	}
+	if h.H == nil {
+		return m
+	}
+	var last time.Time
+	var rtt time.Duration
+	for name, o := range h.H.Obs {
+		if o.TS.After(last) {
+			last = o.TS
+		}
+		if name == probe.ProbeICMP {
+			m.ICMP = true
+		}
+		// TTL != 0 means a raw reply: its TTL and RTT are the host's.
+		if o.TTL == 0 || name == probe.ProbeCanary || name == probe.ProbeUnreach {
+			continue
+		}
+		if m.TTL == 0 || name == probe.ProbeICMP {
+			m.TTL = int(o.TTL)
+		}
+		if o.RTT > 0 && (rtt == 0 || o.RTT < rtt) {
+			rtt = o.RTT
+		}
+	}
+	if rtt > 0 {
+		m.RTTms = float64(rtt.Microseconds()) / 1000
+	}
+	m.LastSeen = ts(last)
+	// Ports, unless the canary showed that something answers on any port.
+	if c, ok := h.H.Obs[probe.ProbeCanary]; !ok || c.State != "open" {
+		for name, o := range h.H.Obs {
+			if port, ok := strings.CutPrefix(name, "tcp:"); ok {
+				var p int
+				fmt.Sscan(port, &p)
+				if o.State == "open" {
+					m.Open = append(m.Open, p)
+				} else {
+					m.Closed = append(m.Closed, p)
+				}
+			}
+		}
+		sort.Ints(m.Open)
+		sort.Ints(m.Closed)
 	}
 	return m
 }

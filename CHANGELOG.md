@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- `alives.txt` is only written in prefixes with alive IPs, and removed when
+  the last one leaves: an empty or not yet scanned prefix has none.
+- `metadata.json` per host: `ttl`, `rtt_ms` (raw probes on a direct route
+  only), `icmp`, `open` and `closed` ports, `first_seen`, `last_seen`. The
+  `confidence` and `reason` fields are gone: an IP is alive or it is not.
+- One pass by default (`retries 1`); a second pass found almost nothing on a
+  real AS and doubled the time. The phase shows "scanning", not "pass 1/1".
+- Through Tor or a proxy: 512 connections, 200/s, 8s timeout by default
+  (were 64, 25/s, 15s, which took about 10 h per pass for 24,576 IPs).
+
+### Fixed
+- The ETA of a later pass counted the time of the earlier ones.
+- `status` showed when the egress was first detected, not when the watchdog
+  last confirmed it.
+
 ## [1.1.0] - 2026-12-18
 
 ### Added

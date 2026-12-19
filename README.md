@@ -92,7 +92,7 @@ Prefixes: +2 -0 · total 2 · 256 IPs
 No scan has been started. When ready: scan
 ashunter(AS64500) > scan
 Scan #1 for AS64500 started · Ctrl+C sends it to the background
-[AS64500 #1] pass 1/2 ████████████░░░░░░░░░░░░  52% 133/256 · 1998 pps · alive 41 · fw 0 · ETA 00:01
+[AS64500 #1] scanning ████████████░░░░░░░░░░░░  52% 133/256 · 1998 pps · alive 41 · fw 0 · ETA 00:01
 ashunter(AS64500) > schedule add 30 2 * * 1-5
 Schedule #1: AS64500 '30 2 * * 1-5' · next run 2026-12-21 02:30
 ashunter(AS64500) > status
@@ -108,15 +108,17 @@ Type `help` in the console for every command, and `help <command>` for details.
     ├── changes.log           # 2026-12-18T02:30:12Z +203.0.113.7 run=3
     ├── _history/             # per scan: snapshot.txt, diff.txt, stats.json
     └── 203.0.113.0_24/
-        ├── alives.txt        # IPs of the /24 that are not in any sub-prefix
-        ├── metadata.json     # per IP: why it counts as alive, confidence, first seen
+        ├── alives.txt        # alive IPs of the /24 that are not in any sub-prefix
+        ├── metadata.json     # per IP: TTL, RTT, ports that answered, first/last seen
         └── 203.0.113.128_25/
             ├── alives.txt
             └── metadata.json
 ```
 
 Each IP appears in exactly one `alives.txt`: the one of the most specific prefix
-that contains it. To get every alive IP of the AS in one list:
+that contains it. A prefix with no alive IPs (or not scanned yet) has no
+`alives.txt` at all, only its `metadata.json`: every `alives.txt` you find has
+IPs in it. To get every alive IP of the AS in one list:
 
 ```bash
 find /usr/share/ASHunter/AS64500 -name alives.txt -exec cat {} +
@@ -134,12 +136,24 @@ find /usr/share/ASHunter/AS64500 -name alives.txt -exec cat {} +
   "alive": 2,
   "filtered": 1,
   "hosts": {
-    "203.0.113.7":  { "confidence": "high",   "reason": "icmp echo; tcp open 443", "first_seen": "2026-12-18T02:30:12Z" },
-    "203.0.113.20": { "confidence": "medium", "reason": "RST on 80",               "first_seen": "2026-12-18T02:30:14Z" }
+    "203.0.113.7": {
+      "ttl": 57, "rtt_ms": 12.3, "icmp": true, "open": [443], "closed": [22, 80],
+      "first_seen": "2026-12-18T02:30:12Z", "last_seen": "2026-12-19T02:30:09Z"
+    },
+    "203.0.113.20": {
+      "ttl": 249, "rtt_ms": 15.8, "closed": [80],
+      "first_seen": "2026-12-18T02:30:14Z", "last_seen": "2026-12-19T02:30:11Z"
+    }
   },
   "filtered_hosts": { "203.0.113.99": "canary port open: something answers on any port" }
 }
 ```
+
+An IP in `alives.txt` is alive; there are no degrees. `ttl` and `rtt_ms` are
+those of the host's own replies, so they exist only on a direct route with raw
+probes: through Tor or a proxy the TCP session ends at the gateway or the exit
+and neither can be measured, so only the ports are recorded. `open` lists the
+ports that answered (SYN-ACK, or data through Tor), `closed` those that refused.
 
 Files are written live during a scan (atomically, only when they change), so
 they can be read at any time.
@@ -289,15 +303,15 @@ selected AS, `setg` globally.
 | `ackport` | 80 | ACK probe port (empty disables it) |
 | `icmp` | on | ICMP echo |
 | `canary` | auto | canary port: auto, a port, or off |
-| `retries` | 2 | passes; later passes only re-probe silent IPs |
+| `retries` | 1 | passes over the AS; extra passes only re-probe silent IPs |
 | `wait` | 2s | wait for late replies (raw) |
 | `timeout` | 3s | per connection (direct connect) |
 | `threads` | 200 | concurrent connections (direct connect) |
 | `egress` | auto | auto, direct, tor or socks5://host:port |
 | `egress.check` | 15s | how often the egress is re-checked during a scan |
-| `proxy.rate` | 25 | connections/s through Tor or a SOCKS5 proxy |
-| `proxy.threads` | 64 | concurrent connections through Tor or a SOCKS5 proxy |
-| `proxy.timeout` | 15s | per connection through Tor or a SOCKS5 proxy |
+| `proxy.rate` | 200 | connections/s through Tor or a SOCKS5 proxy |
+| `proxy.threads` | 512 | concurrent connections through Tor or a SOCKS5 proxy |
+| `proxy.timeout` | 8s | per connection through Tor or a SOCKS5 proxy |
 | `fw.ratio` | 0.95 | share of a /24 answering identically to call it a firewall |
 | `fw.minsample` | 64 | settled IPs of a /24 before deciding |
 | `sources` | ripe,radb | prefix sources |
