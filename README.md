@@ -67,7 +67,7 @@ Other options:
 
 ```bash
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.2.0 bash
+curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.2.1 bash
 
 # build from source (installs Go if missing)
 curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_FROM_SOURCE=1 bash
@@ -250,7 +250,7 @@ proxy, and classifies it:
 | Mode | How it is recognised | Probe |
 |---|---|---|
 | `DIRECT` | Normal connectivity, nothing intercepts TCP | Full probe with raw packets (ICMP, SYN, ACK, canary) as root; TCP connect otherwise |
-| `TOR_TRANSPARENT` | A gateway intercepts TCP (connections to addresses that cannot exist succeed) and the exit is Tor | TCP only, through the gateway: a port counts when the far end sends data (a banner, or a reply to a HEAD or TLS hello). A close with no data counts as *refused* (host exists) only if it comes within 5s: Tor closes a refused stream at once, while streams it cannot open are retried from 10s on and then closed the same way, even to TEST-NET. No ICMP, UDP or raw packets |
+| `TOR_TRANSPARENT` | A gateway intercepts TCP (connections to addresses that cannot exist succeed) and the exit is Tor | TCP only, through the gateway: a port counts when the far end sends data (a banner, or a reply to a HEAD or TLS hello). A close with no data counts as *refused* (host exists) only if it comes within 9s: Tor closes a refused stream quickly (well under a second when idle, 3-5s under load), while streams it cannot open are retried from 10s on and then closed the same way, even to TEST-NET (measured at 13-23s). No ICMP, UDP or raw packets |
 | `SOCKS5_EXPLICIT` | Only when `egress` is set to `socks5://host:port` | TCP connect through that proxy; its reply tells *refused* (host exists) from *unreachable* |
 | `OFFLINE` | No TCP connectivity | Refuses to scan |
 | `UNKNOWN` | Anything else (interception without a Tor exit, Tor without interception, checks that fail) | Refuses to scan |
@@ -313,8 +313,8 @@ selected AS, `setg` globally.
 | `egress` | auto | auto, direct, tor or socks5://host:port |
 | `egress.check` | 15s | how often the egress is re-checked during a scan |
 | `proxy.rate` | 200 | connections/s through Tor or a SOCKS5 proxy |
-| `proxy.threads` | 512 | concurrent connections through Tor or a SOCKS5 proxy |
-| `proxy.timeout` | 8s | per connection through Tor or a SOCKS5 proxy |
+| `proxy.threads` | 256 | concurrent connections through Tor or a SOCKS5 proxy |
+| `proxy.timeout` | 10s | per connection through Tor or a SOCKS5 proxy |
 | `fw.ratio` | 0.95 | share of a /24 answering identically to call it a firewall |
 | `fw.minsample` | 64 | settled IPs of a /24 before deciding |
 | `sources` | ripe,radb | prefix sources |

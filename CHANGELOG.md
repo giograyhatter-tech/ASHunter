@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-19
+
+### Fixed
+- Through a transparent Tor gateway a close counts as refused up to 9s (was
+  5s). Under load real refusals take 3-5s and more; with 512 connections they
+  were pushed past 5s and about one host in four was missed. Tor's own closes
+  still come after 10s.
+- Through Tor or a proxy: 256 connections and a 10s timeout by default (512
+  and 8s overloaded the Tor gateway).
+
 ## [1.2.0] - 2026-12-19
 
 ### Changed

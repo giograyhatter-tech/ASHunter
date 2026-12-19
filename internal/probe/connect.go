@@ -230,9 +230,11 @@ func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint
 	return "", 0
 }
 
-// transparentRefused is how soon a close must come to mean "refused": well
-// under the 10s after which Tor starts retrying a stream it could not open.
-const transparentRefused = 5 * time.Second
+// transparentRefused is how soon a close must come to mean "refused": under
+// the 10s after which Tor starts retrying a stream it could not open (closes
+// from those retries were measured at 13-23s, TEST-NET included). Not lower:
+// under load real refusals take 3-5s and more.
+const transparentRefused = 9 * time.Second
 
 var tlsPorts = map[uint16]bool{443: true, 465: true, 636: true, 853: true, 993: true, 995: true, 8443: true, 9443: true}
 
