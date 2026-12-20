@@ -194,6 +194,8 @@ type hostMeta struct {
 	ICMP      bool    `json:"icmp,omitempty"`
 	Open      []int   `json:"open,omitempty"`
 	Closed    []int   `json:"closed,omitempty"`
+	HTTP      []int   `json:"http,omitempty"` // open ports that answered HTTP (through the Tor gateway)
+	TLS       []int   `json:"tls,omitempty"`  // open ports that answered TLS (through the Tor gateway)
 	FirstSeen string  `json:"first_seen,omitempty"`
 	LastSeen  string  `json:"last_seen,omitempty"`
 }
@@ -268,6 +270,12 @@ func HostMeta(h HostInfo) hostMeta {
 				fmt.Sscan(port, &p)
 				if o.State == "open" {
 					m.Open = append(m.Open, p)
+					switch o.Opts {
+					case probe.KindHTTP:
+						m.HTTP = append(m.HTTP, p)
+					case probe.KindTLS:
+						m.TLS = append(m.TLS, p)
+					}
 				} else {
 					m.Closed = append(m.Closed, p)
 				}
@@ -275,6 +283,8 @@ func HostMeta(h HostInfo) hostMeta {
 		}
 		sort.Ints(m.Open)
 		sort.Ints(m.Closed)
+		sort.Ints(m.HTTP)
+		sort.Ints(m.TLS)
 	}
 	return m
 }

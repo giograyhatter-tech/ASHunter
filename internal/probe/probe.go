@@ -33,7 +33,7 @@ type Obs struct {
 	TTL   uint8
 	Win   uint16
 	RTT   time.Duration
-	Opts  string
+	Opts  string // TCP options of a raw reply; KindHTTP/KindTLS from the transparent engine
 	Src   uint32 // who answered (routers in ICMP unreachable)
 	TS    time.Time
 }

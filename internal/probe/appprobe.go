@@ -228,3 +228,27 @@ func sipOptions(ip uint32, port uint16) []byte {
 		"CSeq: 1 OPTIONS\r\n" +
 		"Content-Length: 0\r\n\r\n")
 }
+
+// What kind of service answered a port, kept in Obs.Opts of an open port by
+// the transparent engine: the HTTP list and the TLS list of an IP come from it.
+const (
+	KindHTTP = "http" // answered "HTTP/..."
+	KindTLS  = "tls"  // answered a TLS handshake or alert
+)
+
+// kindOf classifies the first bytes of an answer.
+func kindOf(b []byte) string {
+	switch {
+	case bytes.HasPrefix(b, []byte("HTTP/")):
+		return KindHTTP
+	case len(b) >= 2 && (b[0] == 0x16 || b[0] == 0x15) && b[1] == 0x03:
+		return KindTLS
+	}
+	return ""
+}
+
+// couldBeKind is true while b is too short to tell but may still become an
+// HTTP or TLS answer.
+func couldBeKind(b []byte) bool {
+	return bytes.HasPrefix([]byte("HTTP/"), b) || (len(b) == 1 && (b[0] == 0x16 || b[0] == 0x15))
+}

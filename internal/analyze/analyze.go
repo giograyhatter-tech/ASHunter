@@ -103,7 +103,12 @@ func tcpSig(h *Host) string {
 	var parts []string
 	for name, o := range h.Obs {
 		if strings.HasPrefix(name, "tcp:") || strings.HasPrefix(name, "ack:") || name == probe.ProbeCanary {
-			parts = append(parts, fmt.Sprintf("%s=%s/%d/%d/%s", name, o.State, o.TTL, o.Win, o.Opts))
+			// What service answered (HTTP, TLS) is not part of it: only how.
+			opts := o.Opts
+			if opts == probe.KindHTTP || opts == probe.KindTLS {
+				opts = ""
+			}
+			parts = append(parts, fmt.Sprintf("%s=%s/%d/%d/%s", name, o.State, o.TTL, o.Win, opts))
 		}
 	}
 	sort.Strings(parts)

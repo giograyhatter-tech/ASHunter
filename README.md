@@ -67,7 +67,7 @@ Other options:
 
 ```bash
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.3.0 bash
+curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.3.1 bash
 
 # build from source (installs Go if missing)
 curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_FROM_SOURCE=1 bash
@@ -154,6 +154,9 @@ those of the host's own replies, so they exist only on a direct route with raw
 probes: through Tor or a proxy the TCP session ends at the gateway or the exit
 and neither can be measured, so only the ports are recorded. `open` lists the
 ports that answered (SYN-ACK, or data through Tor), `closed` those that refused.
+Through a Tor gateway, `http` and `tls` list the open ports whose answer was
+HTTP (`HTTP/...`) or TLS (a handshake or an alert), whatever the port number:
+`"open": [22, 443, 5001], "http": [5001], "tls": [443]`.
 
 Files are written live during a scan (atomically, only when they change), so
 they can be read at any time.

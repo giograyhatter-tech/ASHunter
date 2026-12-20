@@ -111,17 +111,17 @@ func TestTransparentProtocolProbes(t *testing.T) {
 		}
 		time.Sleep(4 * time.Second)
 	})
-	if st, _ := transparentTo(rdp, 2*time.Second).tryTransparent(ctx, ip, 3389); st != "open" {
+	if st, _, _ := transparentTo(rdp, 2*time.Second).tryTransparent(ctx, ip, 3389); st != "open" {
 		t.Fatalf("RDP server with its own probe: %q, want open", st)
 	}
-	if st, _ := transparentTo(rdp, 2*time.Second).tryTransparent(ctx, ip, 8080); st != "" {
+	if st, _, _ := transparentTo(rdp, 2*time.Second).tryTransparent(ctx, ip, 8080); st != "" {
 		t.Fatalf("RDP server sent HTTP: %q, want no answer", st)
 	}
 
 	// A speak-first service.
 	ssh := fakeServer(t, func(c net.Conn) { c.Write([]byte("SSH-2.0-OpenSSH_9.6\r\n")); time.Sleep(time.Second) })
-	if st, rtt := transparentTo(ssh, 5*time.Second).tryTransparent(ctx, ip, 22); st != "open" || rtt > time.Second {
-		t.Fatalf("banner: %q in %v", st, rtt)
+	if st, rtt, kind := transparentTo(ssh, 5*time.Second).tryTransparent(ctx, ip, 22); st != "open" || rtt > time.Second || kind != "" {
+		t.Fatalf("banner: %q in %v (%q)", st, rtt, kind)
 	}
 
 	// A banner port running something else: HTTP after bannerWait.
@@ -131,17 +131,38 @@ func TestTransparentProtocolProbes(t *testing.T) {
 			c.Write([]byte("HTTP/1.0 400 Bad Request\r\n\r\n"))
 		}
 	})
-	if st, rtt := transparentTo(web, 6*time.Second).tryTransparent(ctx, ip, 21); st != "open" || rtt < bannerWait {
-		t.Fatalf("fallback: %q in %v", st, rtt)
+	if st, rtt, kind := transparentTo(web, 6*time.Second).tryTransparent(ctx, ip, 21); st != "open" || rtt < bannerWait || kind != KindHTTP {
+		t.Fatalf("fallback: %q in %v (%q)", st, rtt, kind)
+	}
+
+	// HTTP that comes byte by byte, and a TLS server (an alert, as old
+	// servers send to a hello they do not like).
+	slow := fakeServer(t, func(c net.Conn) {
+		c.Read(make([]byte, 64))
+		for _, ch := range "HTTP/1.1 200 OK\r\n\r\n" {
+			c.Write([]byte{byte(ch)})
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	if st, _, kind := transparentTo(slow, 3*time.Second).tryTransparent(ctx, ip, 5001); st != "open" || kind != KindHTTP {
+		t.Fatalf("slow HTTP: %q (%q)", st, kind)
+	}
+	tlsSrv := fakeServer(t, func(c net.Conn) {
+		c.Read(make([]byte, 512))
+		c.Write([]byte{0x15, 0x03, 0x01, 0x00, 0x02, 0x02, 0x28})
+		time.Sleep(time.Second)
+	})
+	if st, _, kind := transparentTo(tlsSrv, 3*time.Second).tryTransparent(ctx, ip, 8443); st != "open" || kind != KindTLS {
+		t.Fatalf("TLS: %q (%q)", st, kind)
 	}
 
 	// Refused (the far end hangs up at once) and silent.
 	closer := fakeServer(t, func(c net.Conn) {})
-	if st, _ := transparentTo(closer, 2*time.Second).tryTransparent(ctx, ip, 80); st != "closed" {
+	if st, _, _ := transparentTo(closer, 2*time.Second).tryTransparent(ctx, ip, 80); st != "closed" {
 		t.Fatalf("hang-up: %q, want closed", st)
 	}
 	silent := fakeServer(t, func(c net.Conn) { time.Sleep(3 * time.Second) })
-	if st, _ := transparentTo(silent, time.Second).tryTransparent(ctx, ip, 80); st != "" {
+	if st, _, _ := transparentTo(silent, time.Second).tryTransparent(ctx, ip, 80); st != "" {
 		t.Fatalf("silent: %q, want no evidence", st)
 	}
 
@@ -167,5 +188,27 @@ func TestTransparentProtocolProbes(t *testing.T) {
 	defer mu.Unlock()
 	if !bytes.Contains(got, []byte("@PJL INFO ID")) || bytes.Contains(got, []byte("HTTP")) {
 		t.Fatalf("printer received %q", got)
+	}
+}
+
+func TestKindOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"HTTP/1.1 200 OK":       KindHTTP,
+		"HTTP/1.0 400":          KindHTTP,
+		"\x16\x03\x03\x00\x5a":  KindTLS,
+		"\x15\x03\x01\x00\x02":  KindTLS,
+		"RTSP/1.0 200 OK":       "",
+		"SSH-2.0-OpenSSH":       "",
+		"\x03\x00\x00\x13\x0e":  "",
+		"220 FTP server ready.": "",
+	} {
+		if got := kindOf([]byte(in)); got != want {
+			t.Errorf("kindOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]bool{"H": true, "HTT": true, "\x16": true, "HX": false, "S": false, "\x03": false} {
+		if got := couldBeKind([]byte(in)); got != want {
+			t.Errorf("couldBeKind(%q) = %v, want %v", in, got, want)
+		}
 	}
 }

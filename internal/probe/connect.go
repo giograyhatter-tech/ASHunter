@@ -122,7 +122,7 @@ func (e *connectEngine) beacon() {
 		running.Add(1)
 		go func() {
 			defer running.Done()
-			if state, rtt := e.try(ctx, b.ip, b.port); state == "open" {
+			if state, rtt, _ := e.try(ctx, b.ip, b.port); state == "open" {
 				e.lim.sample(rtt)
 			}
 		}()
@@ -130,21 +130,21 @@ func (e *connectEngine) beacon() {
 }
 
 // probePort is one connection of the scan: limited, and measured.
-func (e *connectEngine) probePort(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
+func (e *connectEngine) probePort(ctx context.Context, ip uint32, port uint16) (string, time.Duration, string) {
 	if e.lim != nil {
 		if e.lim.acquire(ctx) != nil {
-			return "", 0
+			return "", 0, ""
 		}
 		defer e.lim.release()
 	}
-	state, rtt := e.try(ctx, ip, port)
+	state, rtt, kind := e.try(ctx, ip, port)
 	if e.lim != nil && state != "" {
 		e.lim.sample(rtt)
 		if state == "open" && rtt < 3*time.Second {
 			e.bcn.add(ip, port)
 		}
 	}
-	return state, rtt
+	return state, rtt, kind
 }
 
 func (e *connectEngine) Name() string {
@@ -208,14 +208,14 @@ func (e *connectEngine) worker() {
 			wg.Add(1)
 			go func(p uint16) {
 				defer wg.Done()
-				state, rtt := e.probePort(ctx, j.ip, p)
+				state, rtt, kind := e.probePort(ctx, j.ip, p)
 				if state == "" {
 					return
 				}
 				mu.Lock()
 				responded = true
 				mu.Unlock()
-				e.emit(Obs{IP: j.ip, Probe: TCPProbe(p), State: state, RTT: rtt, TS: time.Now()})
+				e.emit(Obs{IP: j.ip, Probe: TCPProbe(p), State: state, RTT: rtt, Opts: kind, TS: time.Now()})
 			}(p)
 		}
 		wg.Wait()
@@ -224,7 +224,7 @@ func (e *connectEngine) worker() {
 			if e.pace.Wait(ctx, 1) != nil {
 				return
 			}
-			if state, rtt := e.probePort(ctx, j.ip, e.plan.Canary); state != "" {
+			if state, rtt, _ := e.probePort(ctx, j.ip, e.plan.Canary); state != "" {
 				e.emit(Obs{IP: j.ip, Probe: ProbeCanary, State: state, RTT: rtt, TS: time.Now()})
 			}
 		}
@@ -232,7 +232,7 @@ func (e *connectEngine) worker() {
 	}
 }
 
-func (e *connectEngine) try(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
+func (e *connectEngine) try(ctx context.Context, ip uint32, port uint16) (string, time.Duration, string) {
 	t0 := time.Now()
 	if e.transparent {
 		return e.tryTransparent(ctx, ip, port)
@@ -241,28 +241,28 @@ func (e *connectEngine) try(ctx context.Context, ip uint32, port uint16) (string
 		c, rep, err := e.socks.Connect(ctx, cidr.IPStr(ip), port)
 		rtt := time.Since(t0)
 		if err != nil {
-			return "", 0
+			return "", 0, ""
 		}
 		switch rep {
 		case netx.RepOK:
 			c.Close()
-			return "open", rtt
+			return "open", rtt, ""
 		case netx.RepRefused:
-			return "closed", rtt
+			return "closed", rtt, ""
 		}
-		return "", 0
+		return "", 0, ""
 	}
 	d := net.Dialer{Timeout: e.plan.Timeout}
 	c, err := d.DialContext(ctx, "tcp4", fmt.Sprintf("%s:%d", cidr.IPStr(ip), port))
 	rtt := time.Since(t0)
 	if err == nil {
 		c.Close()
-		return "open", rtt
+		return "open", rtt, ""
 	}
 	if errors.Is(err, syscall.ECONNREFUSED) {
-		return "closed", rtt
+		return "closed", rtt, ""
 	}
-	return "", 0
+	return "", 0, ""
 }
 
 func (e *connectEngine) Close() {
@@ -285,12 +285,12 @@ func (e *connectEngine) Close() {
 // timeouts, no route, circuit failures) are retried first, from 10s on, and
 // then closed the same way, even to TEST-NET addresses; so only a close
 // within transparentRefused counts.
-func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
+func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint16) (string, time.Duration, string) {
 	t0 := time.Now()
 	d := net.Dialer{Timeout: 5 * time.Second}
 	c, err := d.DialContext(ctx, "tcp4", e.addr(ip, port))
 	if err != nil {
-		return "", 0 // the gateway itself refused: no information about the target
+		return "", 0, "" // the gateway itself refused: no information about the target
 	}
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()) })
@@ -298,7 +298,7 @@ func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint
 	end := t0.Add(e.plan.Timeout)
 	c.SetDeadline(end)
 	ap := probeFor(port)
-	var b [1]byte
+	var b [16]byte
 	var n int
 	if ap.Banner {
 		c.SetReadDeadline(minTime(t0.Add(bannerWait), end))
@@ -325,11 +325,11 @@ func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint
 	rtt := time.Since(t0)
 	switch {
 	case n > 0:
-		return "open", rtt
+		return "open", rtt, answerKind(c, b[:], n, end)
 	case rtt < transparentRefused && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)):
-		return "closed", rtt
+		return "closed", rtt, ""
 	}
-	return "", 0
+	return "", 0, ""
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -344,3 +344,19 @@ func minTime(a, b time.Time) time.Time {
 // from those retries were measured at 13-23s, TEST-NET included). Not lower:
 // under load real refusals take 3-5s and more.
 const transparentRefused = 9 * time.Second
+
+// answerKind tells what kind of service sent the first bytes of an answer
+// (probe.KindHTTP, probe.KindTLS or ""). Those bytes may come in pieces: when
+// they could still be the start of an HTTP or TLS answer, it waits a little
+// more (at most 1s, never past end) for the rest.
+func answerKind(c net.Conn, b []byte, n int, end time.Time) string {
+	for n < 5 && couldBeKind(b[:n]) {
+		c.SetReadDeadline(minTime(time.Now().Add(time.Second), end))
+		m, err := c.Read(b[n:])
+		n += m
+		if err != nil {
+			break
+		}
+	}
+	return kindOf(b[:n])
+}

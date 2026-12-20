@@ -2,6 +2,7 @@ package output
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,8 +82,14 @@ func TestHostMetaAndFiles(t *testing.T) {
 		t.Fatalf("got %+v", m)
 	}
 	// Through Tor (no TTL): no ttl or rtt, only the ports.
-	tor := &analyze.Host{IP: ip, Obs: map[string]probe.Obs{"tcp:80": {Probe: "tcp:80", State: "open", RTT: time.Second, TS: now}}}
-	if m := HostMeta(HostInfo{IP: ip, H: tor}); m.TTL != 0 || m.RTTms != 0 || len(m.Open) != 1 {
+	tor := &analyze.Host{IP: ip, Obs: map[string]probe.Obs{
+		"tcp:80":   {Probe: "tcp:80", State: "open", RTT: time.Second, Opts: probe.KindHTTP, TS: now},
+		"tcp:5001": {Probe: "tcp:5001", State: "open", RTT: time.Second, Opts: probe.KindHTTP, TS: now},
+		"tcp:8443": {Probe: "tcp:8443", State: "open", RTT: time.Second, Opts: probe.KindTLS, TS: now},
+		"tcp:22":   {Probe: "tcp:22", State: "open", RTT: time.Second, TS: now},
+	}}
+	if m := HostMeta(HostInfo{IP: ip, H: tor}); m.TTL != 0 || m.RTTms != 0 || len(m.Open) != 4 ||
+		fmt.Sprint(m.HTTP) != "[80 5001]" || fmt.Sprint(m.TLS) != "[8443]" {
 		t.Fatalf("got %+v", m)
 	}
 
