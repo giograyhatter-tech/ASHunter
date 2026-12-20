@@ -58,8 +58,9 @@ var portProbes = map[uint16]appProbe{
 	// TLS (HTTPS, mail, LDAP, SIP, WinRM, Kubernetes... over TLS).
 	443: tlsReq, 465: tlsReq, 563: tlsReq, 636: tlsReq, 853: tlsReq, 990: tlsReq,
 	992: tlsReq, 993: tlsReq, 994: tlsReq, 995: tlsReq, 2083: tlsReq, 2087: tlsReq,
-	3269: tlsReq, 4443: tlsReq, 5061: tlsReq, 5986: tlsReq, 6443: tlsReq,
-	8443: tlsReq, 9443: tlsReq, 10443: tlsReq,
+	3269: tlsReq, 4433: tlsReq, 4443: tlsReq, 5061: tlsReq, 5443: tlsReq, 5986: tlsReq,
+	6443: tlsReq, 7443: tlsReq, 8006: tlsReq, 8443: tlsReq, 8843: tlsReq, 9443: tlsReq,
+	10000: tlsReq, 10443: tlsReq,
 
 	// Protocol greetings.
 	53:    {Name: "dns", Payload: fixed(dnsQuery())},

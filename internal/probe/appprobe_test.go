@@ -53,6 +53,11 @@ func TestProbePayloads(t *testing.T) {
 	if s := string(get(5060)); !strings.HasPrefix(s, "OPTIONS sip:203.0.113.7 SIP/2.0\r\n") || !strings.HasSuffix(s, "\r\n\r\n") {
 		t.Fatalf("sip %q", s)
 	}
+	for _, p := range []uint16{443, 4433, 8006, 10000} {
+		if h := get(p); len(h) < 50 || h[0] != 0x16 {
+			t.Fatalf("port %d: tls % x", p, h[:8])
+		}
+	}
 	if h := get(443); len(h) < 50 || h[0] != 0x16 {
 		t.Fatalf("tls % x", h[:8])
 	}

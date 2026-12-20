@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.2] - 2026-12-20
+
+### Changed
+- TLS ClientHello also on 4433, 5443, 7443, 8006 (Proxmox), 8843 and 10000
+  (Webmin): HTTPS ports that may hang up on plain HTTP.
+
 ## [1.3.1] - 2026-12-20
 
 ### Added

@@ -67,7 +67,7 @@ Other options:
 
 ```bash
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.3.1 bash
+curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.3.2 bash
 
 # build from source (installs Go if missing)
 curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_FROM_SOURCE=1 bash
@@ -254,7 +254,7 @@ that the service answers instead of staying silent or hanging up:
 | Ports | First message |
 |---|---|
 | 21, 22, 23, 25, 110, 143, 587, 2121, 2222, 2323, 3306, 5900-5903 | nothing: the service speaks first; HTTP after 3s if no banner came |
-| 443, 465, 563, 636, 853, 990, 992-995, 2083, 2087, 3269, 4443, 5061, 5986, 6443, 8443, 9443, 10443 | TLS ClientHello |
+| 443, 465, 563, 636, 853, 990, 992-995, 2083, 2087, 3269, 4433, 4443, 5061, 5443, 5986, 6443, 7443, 8006, 8443, 8843, 9443, 10000, 10443 | TLS ClientHello |
 | 3389 | RDP connection request (X.224) |
 | 445 / 139 | SMB negotiate / NetBIOS session request |
 | 554, 8554, 10554 | RTSP `OPTIONS` |
