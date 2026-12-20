@@ -1,9 +1,7 @@
 package probe
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +22,9 @@ type connectEngine struct {
 	socks       *netx.Socks
 	transparent bool // TOR_TRANSPARENT: the gateway completes every handshake
 	pace        *pacer
+	lim         *adaptive // through Tor or a proxy; nil on a direct route
+	bcn         beacons
+	addr        func(ip uint32, port uint16) string // where to connect (tests point it elsewhere)
 	jobs        chan job
 	out         chan Obs
 	wg          sync.WaitGroup
@@ -52,18 +53,98 @@ func newConnect(plan Plan, socks *netx.Socks, transparent bool) *connectEngine {
 		out:         make(chan Obs, 4096),
 		stop:        make(chan struct{}),
 	}
+	e.addr = func(ip uint32, port uint16) string { return fmt.Sprintf("%s:%d", cidr.IPStr(ip), port) }
 	if socks != nil {
 		cp := *socks
 		cp.Timeout = plan.Timeout
 		e.socks = &cp
 	}
+	if transparent || socks != nil {
+		// Threads is the ceiling; the limit in use follows the latency.
+		e.lim = newAdaptive(plan.Threads)
+		e.wg.Add(2)
+		go e.adapt()
+		go e.beacon()
+	}
 	// Threads counts connections; each worker opens one per port at once.
-	workers := plan.Threads / max(1, len(plan.Ports))
+	ports := max(1, len(plan.Ports))
+	workers := (plan.Threads + ports - 1) / ports
 	for i := 0; i < max(1, workers); i++ {
 		e.wg.Add(1)
 		go e.worker()
 	}
 	return e
+}
+
+// Concurrency is the number of connections currently allowed (0 when fixed).
+func (e *connectEngine) Concurrency() int {
+	if e.lim == nil {
+		return 0
+	}
+	return e.lim.Limit()
+}
+
+func (e *connectEngine) adapt() {
+	defer e.wg.Done()
+	t := time.NewTicker(adaptEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-e.stop:
+			return
+		case <-t.C:
+			e.lim.tick()
+		}
+	}
+}
+
+// beacon probes, about once a second, a port that answered with data, to
+// measure the gateway's latency even when almost every IP is silent.
+func (e *connectEngine) beacon() {
+	defer e.wg.Done()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	var running sync.WaitGroup
+	defer running.Wait()
+	for i := 0; ; i++ {
+		select {
+		case <-e.stop:
+			cancel()
+			return
+		case <-t.C:
+		}
+		b, ok := e.bcn.pick(i)
+		if !ok {
+			continue
+		}
+		running.Add(1)
+		go func() {
+			defer running.Done()
+			if state, rtt := e.try(ctx, b.ip, b.port); state == "open" {
+				e.lim.sample(rtt)
+			}
+		}()
+	}
+}
+
+// probePort is one connection of the scan: limited, and measured.
+func (e *connectEngine) probePort(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
+	if e.lim != nil {
+		if e.lim.acquire(ctx) != nil {
+			return "", 0
+		}
+		defer e.lim.release()
+	}
+	state, rtt := e.try(ctx, ip, port)
+	if e.lim != nil && state != "" {
+		e.lim.sample(rtt)
+		if state == "open" && rtt < 3*time.Second {
+			e.bcn.add(ip, port)
+		}
+	}
+	return state, rtt
 }
 
 func (e *connectEngine) Name() string {
@@ -127,7 +208,7 @@ func (e *connectEngine) worker() {
 			wg.Add(1)
 			go func(p uint16) {
 				defer wg.Done()
-				state, rtt := e.try(ctx, j.ip, p)
+				state, rtt := e.probePort(ctx, j.ip, p)
 				if state == "" {
 					return
 				}
@@ -143,7 +224,7 @@ func (e *connectEngine) worker() {
 			if e.pace.Wait(ctx, 1) != nil {
 				return
 			}
-			if state, rtt := e.try(ctx, j.ip, e.plan.Canary); state != "" {
+			if state, rtt := e.probePort(ctx, j.ip, e.plan.Canary); state != "" {
 				e.emit(Obs{IP: j.ip, Probe: ProbeCanary, State: state, RTT: rtt, TS: time.Now()})
 			}
 		}
@@ -189,11 +270,12 @@ func (e *connectEngine) Close() {
 	e.wg.Wait()
 }
 
+
 // tryTransparent probes one port through a transparent gateway (Tor
 // TransPort). The gateway completes the TCP handshake itself, so connecting
-// proves nothing; only bytes from the far end do. So a small request the
-// service answers is sent (an HTTP HEAD, or a TLS ClientHello on TLS ports;
-// services that speak first, like SSH, answer anyway) and:
+// proves nothing; only the far end's answer does. Each port gets the first
+// message of its usual protocol (see appprobe.go); services that speak first
+// get time to send their banner, then the generic HTTP probe. Then:
 //
 //	data before the timeout          -> "open"   (the host exists)
 //	closed with no data, quickly     -> "closed" (the target refused)
@@ -207,27 +289,55 @@ func (e *connectEngine) Close() {
 func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint16) (string, time.Duration) {
 	t0 := time.Now()
 	d := net.Dialer{Timeout: 5 * time.Second}
-	c, err := d.DialContext(ctx, "tcp4", fmt.Sprintf("%s:%d", cidr.IPStr(ip), port))
+	c, err := d.DialContext(ctx, "tcp4", e.addr(ip, port))
 	if err != nil {
 		return "", 0 // the gateway itself refused: no information about the target
 	}
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()) })
 	defer stop()
-	c.SetDeadline(t0.Add(e.plan.Timeout))
-	if _, err := c.Write(appProbe(port)); err != nil {
-		return "", 0
-	}
+	end := t0.Add(e.plan.Timeout)
+	c.SetDeadline(end)
+	ap := probeFor(port)
 	var b [1]byte
-	n, err := c.Read(b[:])
+	var n int
+	if ap.Banner {
+		c.SetReadDeadline(minTime(t0.Add(bannerWait), end))
+		n, err = c.Read(b[:])
+		var ne net.Error
+		if n == 0 && errors.As(err, &ne) && ne.Timeout() && time.Now().Before(end) && ctx.Err() == nil {
+			// No banner yet: maybe not the usual service. Ask over HTTP and
+			// keep listening (a late banner counts too).
+			c.SetReadDeadline(end)
+			if _, err = c.Write(httpReq.Payload(ip, port)); err == nil {
+				n, err = c.Read(b[:])
+			}
+		}
+	} else {
+		payload := httpReq.Payload
+		if ap.Payload != nil {
+			payload = ap.Payload
+		}
+		// A write that fails is the far end hanging up already: judged below.
+		if _, err = c.Write(payload(ip, port)); err == nil {
+			n, err = c.Read(b[:])
+		}
+	}
 	rtt := time.Since(t0)
 	switch {
 	case n > 0:
 		return "open", rtt
-	case rtt < transparentRefused && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)):
+	case rtt < transparentRefused && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)):
 		return "closed", rtt
 	}
 	return "", 0
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 // transparentRefused is how soon a close must come to mean "refused": under
@@ -236,31 +346,3 @@ func (e *connectEngine) tryTransparent(ctx context.Context, ip uint32, port uint
 // under load real refusals take 3-5s and more.
 const transparentRefused = 9 * time.Second
 
-var tlsPorts = map[uint16]bool{443: true, 465: true, 636: true, 853: true, 993: true, 995: true, 8443: true, 9443: true}
-
-// appProbe returns the first bytes sent to a port in transparent mode.
-func appProbe(port uint16) []byte {
-	if tlsPorts[port] {
-		return tlsHello()
-	}
-	return []byte("HEAD / HTTP/1.0\r\n\r\n")
-}
-
-// tlsHello is a TLS ClientHello, captured once from crypto/tls.
-var tlsHello = sync.OnceValue(func() []byte {
-	var cc captureConn
-	tls.Client(&cc, &tls.Config{InsecureSkipVerify: true, ServerName: "localhost"}).Handshake()
-	return cc.buf.Bytes()
-})
-
-// captureConn records what is written to it and reads nothing.
-type captureConn struct{ buf bytes.Buffer }
-
-func (c *captureConn) Read([]byte) (int, error)         { return 0, io.EOF }
-func (c *captureConn) Write(p []byte) (int, error)      { return c.buf.Write(p) }
-func (c *captureConn) Close() error                     { return nil }
-func (c *captureConn) LocalAddr() net.Addr              { return &net.TCPAddr{} }
-func (c *captureConn) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
-func (c *captureConn) SetDeadline(time.Time) error      { return nil }
-func (c *captureConn) SetReadDeadline(time.Time) error  { return nil }
-func (c *captureConn) SetWriteDeadline(time.Time) error { return nil }

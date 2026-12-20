@@ -59,6 +59,7 @@ type Progress struct {
 	Rate     float64 `json:"rate"`
 	Elapsed  float64 `json:"elapsed"`
 	ETA      float64 `json:"eta"`
+	Conns    int     `json:"conns,omitempty"` // connections allowed now (adaptive, through Tor or a proxy)
 	Egress   string  `json:"egress"`
 }
 
@@ -78,6 +79,8 @@ type Stats struct {
 	Passes    int     `json:"passes"`
 	History   string  `json:"history"`
 	Prefixes  int     `json:"prefixes"`
+	Rechecked int     `json:"rechecked,omitempty"` // hosts of the previous scan probed again at the end
+	Recovered int     `json:"recovered,omitempty"` // of those, the ones that answered (kept)
 	FirstScan bool    `json:"first_scan"`
 }
 
@@ -740,6 +743,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	var sentIPs atomic.Uint64
 	var progStart uint64   // guarded by trMu
 	passAt := sessionStart // guarded by trMu: when the current pass started
+	progTotal := space.N   // guarded by trMu: IPs of the current phase
 	ppi := float64(plan.PacketsPerIP())
 	if eg.Reduced() {
 		ppi = float64(len(plan.Ports))
@@ -759,14 +763,68 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				return
 			case <-tk.C:
 				trMu.Lock()
-				t, st, at := tr, progStart, passAt
+				t, st, at, total := tr, progStart, passAt, progTotal
 				trMu.Unlock()
 				if t != nil {
-					m.updateProg(j, t, st, space.N, sessionStart, at, sentIPs.Load(), ppi)
+					m.updateProg(j, t, st, total, sessionStart, at, sentIPs.Load(), ppi, conns(eng))
 				}
 			}
 		}
 	}()
+	// recheck probes once more the hosts that were alive in the last complete
+	// scan and gave no sign in this one, before they are dropped: through Tor
+	// an answer can be lost (a slow circuit, a bad exit), and by the end of
+	// the scan the gateway is usually on another circuit. Those that answer
+	// stay; the rest are really gone.
+	var rechecked []uint32
+	recheck := func() error {
+		if len(prevAlive) == 0 {
+			return nil
+		}
+		mu.Lock()
+		verdicts := analyze.Analyze(hosts, blocks, aparams, true)
+		var lost []uint32
+		for _, r := range prevAlive {
+			ip, ok := cidr.ParseIP(r.IP)
+			if !ok || !space.Contains(ip) {
+				continue
+			}
+			if v, seen := verdicts[ip]; seen && (v.State == analyze.Alive || v.State == analyze.Filtered) {
+				continue
+			}
+			lost = append(lost, ip)
+		}
+		mu.Unlock()
+		rechecked = lost
+		if len(lost) == 0 {
+			return nil
+		}
+		t := newTracker(0)
+		trMu.Lock()
+		tr, curPass, progStart, passAt, progTotal = t, p.Passes+1, 0, time.Now(), uint64(len(lost))
+		at := passAt
+		trMu.Unlock()
+		phase := fmt.Sprintf("rechecking %d hosts of scan #%d", len(lost), prevID)
+		j.setProg(func(pr *Progress) { pr.Phase = phase })
+		m.log.Printf("scan #%d AS%d: %s that gave no sign this time", run.ID, run.ASN, phase)
+		for i, ip := range lost {
+			if err := eng.Probe(ctx, uint64(i), ip); err != nil {
+				return err
+			}
+		}
+		for {
+			_, done := t.state()
+			m.updateProg(j, t, 0, uint64(len(lost)), sessionStart, at, sentIPs.Load(), ppi, conns(eng))
+			if done >= uint64(len(lost)) {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}
 	runErr := func() error {
 		for ; pass <= p.Passes; pass++ {
 			t := newTracker(start)
@@ -798,7 +856,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 			}
 			for {
 				_, done := t.state()
-				m.updateProg(j, t, start, space.N, sessionStart, at, sentIPs.Load(), ppi)
+				m.updateProg(j, t, start, space.N, sessionStart, at, sentIPs.Load(), ppi, conns(eng))
 				if done >= space.N-start {
 					break
 				}
@@ -817,7 +875,7 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 				trMu.Unlock()
 			}
 		}
-		return nil
+		return recheck()
 	}()
 	close(progStop)
 	if runErr == nil {
@@ -903,6 +961,15 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	for _, h := range alive {
 		cur[cidr.IPStr(h.IP)] = true
 	}
+	stats.Rechecked = len(rechecked)
+	for _, ip := range rechecked {
+		if cur[cidr.IPStr(ip)] {
+			stats.Recovered++
+		}
+	}
+	if stats.Rechecked > 0 {
+		m.log.Printf("scan #%d AS%d: recheck: %d of %d hosts of the previous scan answered the second time", run.ID, run.ASN, stats.Recovered, stats.Rechecked)
+	}
 	if prevRun, ok := m.st.LatestDone(run.ASN, run.ID); ok {
 		stats.PrevRun = prevRun.ID
 		prevRes, _ := m.st.Results(prevRun.ID, analyze.Alive)
@@ -944,9 +1011,17 @@ func (m *Manager) scan(ctx context.Context, j *job, run store.Run) error {
 	return m.st.SetRunStats(run.ID, stats)
 }
 
+// conns is the number of connections the engine allows now (0 when fixed).
+func conns(eng probe.Engine) int {
+	if c, ok := eng.(interface{ Concurrency() int }); ok {
+		return c.Concurrency()
+	}
+	return 0
+}
+
 // updateProg publishes progress. The rate is over the whole session; the ETA
 // is for the current pass, from its own start (earlier passes would skew it).
-func (m *Manager) updateProg(j *job, t *tracker, start, total uint64, since, passAt time.Time, sent uint64, ppi float64) {
+func (m *Manager) updateProg(j *job, t *tracker, start, total uint64, since, passAt time.Time, sent uint64, ppi float64, conns int) {
 	_, done := t.state()
 	el := time.Since(since).Seconds()
 	pel := time.Since(passAt).Seconds()
@@ -960,7 +1035,7 @@ func (m *Manager) updateProg(j *job, t *tracker, start, total uint64, since, pas
 		eta = pel / float64(done) * float64(total-d)
 	}
 	j.setProg(func(pr *Progress) {
-		pr.Done, pr.Total, pr.Rate, pr.Elapsed, pr.ETA = d, total, rate, el, eta
+		pr.Done, pr.Total, pr.Rate, pr.Elapsed, pr.ETA, pr.Conns = d, total, rate, el, eta, conns
 	})
 }
 

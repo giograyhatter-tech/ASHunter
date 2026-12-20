@@ -67,7 +67,7 @@ Other options:
 
 ```bash
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.2.1 bash
+curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.3.0 bash
 
 # build from source (installs Go if missing)
 curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_FROM_SOURCE=1 bash
@@ -242,6 +242,44 @@ in a /24 stay pending until the block has a big enough sample, so the live files
 never list firewall ghosts. ICMP vs TCP hop-count mismatches are noted in the
 reason as a possible middlebox.
 
+### Through a Tor gateway
+
+The gateway completes every TCP handshake itself, so only the far end's
+answer counts. Each port gets the first message its usual service expects, so
+that the service answers instead of staying silent or hanging up:
+
+| Ports | First message |
+|---|---|
+| 21, 22, 23, 25, 110, 143, 587, 2121, 2222, 2323, 3306, 5900-5903 | nothing: the service speaks first; HTTP after 3s if no banner came |
+| 443, 465, 563, 636, 853, 990, 992-995, 2083, 2087, 3269, 4443, 5061, 5986, 6443, 8443, 9443, 10443 | TLS ClientHello |
+| 3389 | RDP connection request (X.224) |
+| 445 / 139 | SMB negotiate / NetBIOS session request |
+| 554, 8554, 10554 | RTSP `OPTIONS` |
+| 53 | DNS query (TCP) |
+| 389 | LDAP root DSE search |
+| 1433 / 5432 / 6379 / 11211 | MSSQL prelogin / PostgreSQL SSLRequest / Redis `PING` / memcached `version` |
+| 5060 / 1883 / 1723 | SIP `OPTIONS` / MQTT `CONNECT` / PPTP start request |
+| 9100-9103 | PJL `INFO ID` (never HTTP: a printer would print it) |
+| any other | HTTP `HEAD /` |
+
+They are all the opening message of an ordinary client: no login, no write.
+
+The number of connections adapts to the gateway: it starts at 64 and every
+10s compares how long the answers take with the best seen recently. When they
+come much slower, it lowers the number (too many connections slow Tor down
+until real answers arrive too late to count). When they come fast and every
+connection is in use, it raises it, up to `proxy.threads`. A few ports that
+already answered are probed again, about once a second, to keep measuring
+while most IPs are silent. `status` and the progress line show the
+connections in use.
+
+### Hosts that disappear
+
+Before a scan ends, every host that was alive in the last complete scan and
+gave no sign this time is probed once more. By then the gateway is usually on
+another Tor circuit. Those that answer stay in `alives.txt`; only the rest are
+removed. `stats` shows how many came back.
+
 ## Egress modes
 
 Before every scan ASHunter looks at the route as it is, without using any
@@ -250,7 +288,7 @@ proxy, and classifies it:
 | Mode | How it is recognised | Probe |
 |---|---|---|
 | `DIRECT` | Normal connectivity, nothing intercepts TCP | Full probe with raw packets (ICMP, SYN, ACK, canary) as root; TCP connect otherwise |
-| `TOR_TRANSPARENT` | A gateway intercepts TCP (connections to addresses that cannot exist succeed) and the exit is Tor | TCP only, through the gateway: a port counts when the far end sends data (a banner, or a reply to a HEAD or TLS hello). A close with no data counts as *refused* (host exists) only if it comes within 9s: Tor closes a refused stream quickly (well under a second when idle, 3-5s under load), while streams it cannot open are retried from 10s on and then closed the same way, even to TEST-NET (measured at 13-23s). No ICMP, UDP or raw packets |
+| `TOR_TRANSPARENT` | A gateway intercepts TCP (connections to addresses that cannot exist succeed) and the exit is Tor | TCP only, through the gateway: a port counts when the far end sends data, in answer to the first message of the port's own protocol (see below). A close with no data counts as *refused* (host exists) only if it comes within 9s: Tor closes a refused stream quickly (well under a second when idle, 3-5s under load), while streams it cannot open are retried from 10s on and then closed the same way, even to TEST-NET (measured at 13-23s). No ICMP, UDP or raw packets |
 | `SOCKS5_EXPLICIT` | Only when `egress` is set to `socks5://host:port` | TCP connect through that proxy; its reply tells *refused* (host exists) from *unreachable* |
 | `OFFLINE` | No TCP connectivity | Refuses to scan |
 | `UNKNOWN` | Anything else (interception without a Tor exit, Tor without interception, checks that fail) | Refuses to scan |
@@ -313,7 +351,7 @@ selected AS, `setg` globally.
 | `egress` | auto | auto, direct, tor or socks5://host:port |
 | `egress.check` | 15s | how often the egress is re-checked during a scan |
 | `proxy.rate` | 200 | connections/s through Tor or a SOCKS5 proxy |
-| `proxy.threads` | 256 | concurrent connections through Tor or a SOCKS5 proxy |
+| `proxy.threads` | 512 | most concurrent connections through Tor or a SOCKS5 proxy; it starts at 64 and adapts to the latency |
 | `proxy.timeout` | 10s | per connection through Tor or a SOCKS5 proxy |
 | `fw.ratio` | 0.95 | share of a /24 answering identically to call it a firewall |
 | `fw.minsample` | 64 | settled IPs of a /24 before deciding |

@@ -211,6 +211,9 @@ func (c *Client) drawProg(p *daemon.Progress) {
 	line := fmt.Sprintf("%s %s %s %3.0f%% %d/%d · %.0f pps · %s %d · %s %d · ETA %s",
 		c.col(cCyan, fmt.Sprintf("[AS%d #%d]", p.ASN, p.RunID)), p.Phase, c.col(cGreen, bar), pct*100,
 		p.Done, p.Total, p.Rate, c.col(cGreen, "alive"), p.Alive, c.col(cYellow, "fw"), p.Filtered, fmtETA(p.ETA))
+	if p.Conns > 0 {
+		line += fmt.Sprintf(" · %d conns", p.Conns)
+	}
 	if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil && w > 20 && visibleLen(line) > w-1 {
 		line = fmt.Sprintf("[AS%d #%d] %3.0f%% %d/%d alive %d", p.ASN, p.RunID, pct*100, p.Done, p.Total, p.Alive)
 	}

@@ -102,7 +102,7 @@ var Options = []Option{
 		return nil
 	}},
 	{"proxy.rate", "200", "connections/s through Tor or a SOCKS5 proxy", isInt(1, 10000)},
-	{"proxy.threads", "256", "concurrent connections through Tor or a SOCKS5 proxy", isInt(1, 1000)},
+	{"proxy.threads", "512", "max concurrent connections through Tor or a SOCKS5 proxy (starts at 64 and adapts to the latency)", isInt(1, 1000)},
 	{"proxy.timeout", "10s", "per-connection timeout through Tor or a SOCKS5 proxy", isDur},
 	{"fw.ratio", "0.95", "share of a /24 answering identically => firewall", func(v string) error {
 		f, err := strconv.ParseFloat(v, 64)

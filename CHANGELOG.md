@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-20
+
+### Added
+- Through a Tor gateway each port gets the first message of its own protocol
+  (RDP, SMB, NetBIOS, RTSP, DNS, LDAP, MSSQL, PostgreSQL, Redis, SIP, MQTT,
+  PPTP, memcached, TLS on 20 ports, nothing on speak-first services, PJL on
+  printer ports), so services answer with data instead of staying silent or
+  hanging up. Any other port gets HTTP.
+- Adaptive connections through Tor or a proxy: from 64 up to `proxy.threads`
+  (now 512), lowered when answers slow down and raised when they are fast
+  and every connection is in use; measured with a few known responsive
+  ports. Shown as "conns" in the progress line and `status`.
+- Hosts alive in the previous scan that gave no sign are probed once more
+  before the scan ends; those that answer are kept. `stats` shows how many.
+
 ## [1.2.1] - 2026-12-19
 
 ### Fixed

@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo bash
 #
 # Options (environment variables):
-#   ASHUNTER_VERSION=v1.2.1   install a specific release (default: latest)
+#   ASHUNTER_VERSION=v1.3.0   install a specific release (default: latest)
 #   ASHUNTER_FROM_SOURCE=1    build from source with Go instead of downloading a binary
 #   ASHUNTER_BINARY=/path     install a binary you already have (offline, or built elsewhere)
 #

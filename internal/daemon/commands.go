@@ -322,7 +322,11 @@ func progLine(p Progress) string {
 	if p.Total > 0 {
 		pct = float64(p.Done) * 100 / float64(p.Total)
 	}
-	return fmt.Sprintf("%.0f%% (%d/%d) · %.0f pps · alive %d · fw %d", pct, p.Done, p.Total, p.Rate, p.Alive, p.Filtered)
+	s := fmt.Sprintf("%.0f%% (%d/%d) · %.0f pps · alive %d · fw %d", pct, p.Done, p.Total, p.Rate, p.Alive, p.Filtered)
+	if p.Conns > 0 {
+		s += fmt.Sprintf(" · %d conns", p.Conns)
+	}
+	return s
 }
 
 func summary(r store.Run) string {
@@ -1036,6 +1040,9 @@ func (s *session) cmdStats(args []string) {
 		s.pf("Alive       %d (first scan of this AS)", st.Alive)
 	} else {
 		s.pf("Alive       %d (+%d new, -%d gone vs #%d)", st.Alive, st.Added, st.Removed, st.PrevRun)
+		if st.Rechecked > 0 {
+			s.pf("Recheck     %d of the %d hosts of #%d that gave no sign answered the second time (kept)", st.Recovered, st.Rechecked, st.PrevRun)
+		}
 	}
 	s.pf("Filtered    %d discarded by the firewall heuristics", st.Filtered)
 	// Alive hosts per most-specific prefix.
