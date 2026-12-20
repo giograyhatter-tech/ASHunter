@@ -270,7 +270,6 @@ func (e *connectEngine) Close() {
 	e.wg.Wait()
 }
 
-
 // tryTransparent probes one port through a transparent gateway (Tor
 // TransPort). The gateway completes the TCP handshake itself, so connecting
 // proves nothing; only the far end's answer does. Each port gets the first
@@ -345,4 +344,3 @@ func minTime(a, b time.Time) time.Time {
 // from those retries were measured at 13-23s, TEST-NET included). Not lower:
 // under load real refusals take 3-5s and more.
 const transparentRefused = 9 * time.Second
-
