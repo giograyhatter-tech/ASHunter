@@ -67,7 +67,7 @@ Other options:
 
 ```bash
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.3.2 bash
+curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_VERSION=v1.4.0 bash
 
 # build from source (installs Go if missing)
 curl -fsSL https://raw.githubusercontent.com/giograyhatter-tech/ASHunter/main/install.sh | sudo ASHUNTER_FROM_SOURCE=1 bash
@@ -160,6 +160,14 @@ HTTP (`HTTP/...`) or TLS (a handshake or an alert), whatever the port number:
 
 Files are written live during a scan (atomically, only when they change), so
 they can be read at any time.
+
+The folders hold the last finished scan. Every scan keeps its results and its
+options, so:
+
+- `alives #11` writes the folders again with what scan #11 found (no scanning);
+  the next scan writes them again.
+- `scan #11` scans the AS again with the options scan #11 used (ports, canary,
+  speeds, timeouts, retries, egress...), whatever is configured now.
 
 The database (`/var/lib/ashunter/ashunter.db`) is plain SQLite:
 

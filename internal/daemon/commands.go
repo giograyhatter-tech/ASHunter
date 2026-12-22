@@ -186,6 +186,8 @@ func (s *session) exec(line string) {
 		s.cmdStats(args)
 	case "results", "hosts":
 		s.cmdResults(args)
+	case "alives":
+		s.cmdAlives(args)
 	case "diff":
 		s.cmdDiff(args)
 	case "schedule", "sched":
@@ -805,15 +807,30 @@ func (s *session) cmdScan(args []string) {
 	}
 	switch sub {
 	case "", "start":
-		asn, _, err := s.takeASN(args)
-		if err != nil {
-			s.ef("%v", err)
-			return
-		}
-		id, err := s.d.Enqueue(asn, "manual")
-		if err != nil {
-			s.ef("%v", err)
-			return
+		var asn int
+		var id int64
+		if from, _ := takeID(args); from != 0 {
+			// Again, with the options of an earlier scan.
+			nid, p, err := s.d.Rescan(from, "manual")
+			if err != nil {
+				s.ef("%v", err)
+				return
+			}
+			r, _ := s.d.st.GetRun(nid)
+			id, asn = nid, r.ASN
+			s.pf("Options of scan #%d: ports %s · egress %s · retries %d · proxy %d conns, %d/s, %s · direct %d threads, %d/s, %s",
+				from, portList(p.Ports), p.Egress, p.Passes, p.ProxyThreads, p.ProxyRate, p.ProxyTimeout, p.Threads, p.Rate, p.Timeout)
+		} else {
+			a, _, err := s.takeASN(args)
+			if err != nil {
+				s.ef("%v", err)
+				return
+			}
+			asn = a
+			if id, err = s.d.Enqueue(asn, "manual"); err != nil {
+				s.ef("%v", err)
+				return
+			}
 		}
 		if bg {
 			s.pf("Scan #%d for AS%d queued (watch to follow it)", id, asn)
@@ -1491,4 +1508,32 @@ func (s *session) cmdUnset(args []string, global bool) {
 	}
 	s.d.st.UnsetSetting(scope, strings.ToLower(args[0]))
 	s.pf("%s unset in %s (now %s)", args[0], scope, s.d.opt(s.asn, strings.ToLower(args[0])))
+}
+
+// cmdAlives rewrites the AS folders with the results of a finished scan.
+func (s *session) cmdAlives(args []string) {
+	id, _ := takeID(args)
+	if id == 0 {
+		s.ef("usage: alives #<id>   (jobs lists the scans)")
+		return
+	}
+	r, alive, filtered, err := s.d.Restore(id)
+	if err != nil {
+		s.ef("%v", err)
+		return
+	}
+	s.pf("AS%d folders now hold the results of scan #%d: %d alive, %d filtered as firewall (%s)",
+		r.ASN, id, alive, filtered, s.d.w.ASDir(r.ASN))
+	s.pf("The next scan writes them again")
+}
+
+func portList(ps []uint16) string {
+	if len(ps) == 0 {
+		return "-"
+	}
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = strconv.Itoa(int(p))
+	}
+	return strings.Join(out, ",")
 }

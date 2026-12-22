@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-22
+
+### Added
+- `scan #id` starts a new scan with the options of scan #id (ports, canary,
+  ICMP, speeds, timeouts, retries, egress, firewall heuristic) on the AS
+  prefixes of now.
+- `alives #id` rewrites the AS folders (`alives.txt`, `metadata.json`) with
+  the results of a finished scan, without scanning.
+
 ## [1.3.2] - 2026-12-20
 
 ### Changed

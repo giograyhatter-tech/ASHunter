@@ -56,6 +56,17 @@ a scan "$AS"
 a diff "$AS"
 a jobs
 
+# --- again with the options of scan #1, then its results back in the folders ---
+a setg ports 9
+OUT=$(a scan "#1")
+echo "$OUT"
+echo "$OUT" | grep -q "ports 8080,22" || fail "scan #1 did not reuse the ports of scan #1"
+grep -q '"run_id": 3' "$DIR/127.0.0.0_29/127.0.0.0_30/metadata.json" || fail "scan #3 did not write the folders"
+a alives "#1"
+grep -q '"run_id": 1' "$DIR/127.0.0.0_29/127.0.0.0_30/metadata.json" || fail "alives #1 did not write the results of scan #1"
+[ "$(find "$DIR" -name alives.txt -exec cat {} + | wc -l)" -eq 8 ] || fail "alives #1: expected the 8 loopback IPs"
+a setg ports 8080,22
+
 # --- schedules ---
 a schedule add 30 2 '*' '*' 1-5 "$AS"
 a schedule add @every 6h "$AS"

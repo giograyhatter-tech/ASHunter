@@ -186,6 +186,12 @@ func (d *Daemon) optScope(asn int, key string) string {
 
 // Enqueue creates a queued scan with the current AS configuration.
 func (d *Daemon) Enqueue(asn int, trigger string) (int64, error) {
+	return d.enqueue(asn, trigger, nil)
+}
+
+// enqueue creates a queued scan of the AS prefixes of now. With base, its
+// options are those of base (see Rescan); otherwise those configured now.
+func (d *Daemon) enqueue(asn int, trigger string, base *Params) (int64, error) {
 	if !d.st.HasAS(asn) {
 		return 0, fmt.Errorf("AS%d does not exist (as add AS%d)", asn, asn)
 	}
@@ -246,6 +252,9 @@ func (d *Daemon) Enqueue(asn int, trigger string) (int64, error) {
 		FWRatio: ratio, FWMin: atoi("fw.minsample"),
 		EgressCheck: d.opt(asn, "egress.check"), ProxyRate: atoi("proxy.rate"),
 		ProxyThreads: atoi("proxy.threads"), ProxyTimeout: d.opt(asn, "proxy.timeout"),
+	}
+	if base != nil {
+		p = withOptions(p, *base)
 	}
 	if p.Passes < 1 {
 		p.Passes = 1
